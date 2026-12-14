@@ -1,0 +1,110 @@
+import { Suspense, useEffect, useRef } from "react";
+import { Canvas } from "@react-three/fiber";
+import CityScene from "./CityScene";
+import HUD from "../components/ui/HUD";
+import MobileControls from "../components/ui/MobileControls";
+import PauseMenu from "../components/ui/PauseMenu";
+import { useGameStore } from "../store/gameStore";
+import CityPlanner from "../missions/CityPlanner";
+import TechPuzzle from "../missions/TechPuzzle";
+import CrisisDetective from "../missions/CrisisDetective";
+import FutureDecision from "../missions/FutureDecision";
+import { resumeAudio, startAmbientMusic } from "../utils/audio";
+
+const MISSION_COMPONENTS: Record<string, React.ComponentType> = {
+  planner: CityPlanner,
+  puzzle: TechPuzzle,
+  detective: CrisisDetective,
+  future: FutureDecision,
+};
+
+export default function GameScreen() {
+  const screen = useGameStore((s) => s.screen);
+  const activeMission = useGameStore((s) => s.activeMission);
+  const paused = useGameStore((s) => s.paused);
+  const setPaused = useGameStore((s) => s.setPaused);
+  const startTime = useGameStore((s) => s.startTime);
+  const startRun = useGameStore((s) => s.startRun);
+  const endRun = useGameStore((s) => s.endRun);
+  const missions = useGameStore((s) => s.missions);
+  const finaleActive = useGameStore((s) => s.finaleActive);
+  const setFinaleActive = useGameStore((s) => s.setFinaleActive);
+  const setScreen = useGameStore((s) => s.setScreen);
+  const muted = useGameStore((s) => s.muted);
+  const finaleTriggered = useRef(false);
+
+  useEffect(() => {
+    if (!startTime) startRun();
+    resumeAudio();
+    startAmbientMusic(muted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (!activeMission) setPaused(!paused);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeMission, paused]);
+
+  useEffect(() => {
+    const allDone =
+      missions.planner.completed && missions.puzzle.completed && missions.detective.completed && missions.future.completed;
+    if (allDone && !finaleTriggered.current) {
+      finaleTriggered.current = true;
+      const t1 = setTimeout(() => setFinaleActive(true), 600);
+      const t2 = setTimeout(() => {
+        endRun();
+        setFinaleActive(false);
+        setScreen("result");
+      }, 600 + 3400);
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    }
+  }, [missions, setFinaleActive, endRun, setScreen]);
+
+  const ActiveMissionComponent = activeMission ? MISSION_COMPONENTS[activeMission] : null;
+
+  return (
+    <div className="absolute inset-0 z-0 bg-[#A9D8EE]">
+      <div className="absolute inset-0 z-0">
+        <Canvas
+          shadows
+          camera={{ fov: 42, near: 0.1, far: 120 }}
+          dpr={[1, 1.75]}
+          gl={{ preserveDrawingBuffer: true }}
+        >
+          <Suspense fallback={null}>
+            <CityScene />
+          </Suspense>
+        </Canvas>
+      </div>
+
+      {screen === "game" && (
+        <>
+          <HUD />
+          <MobileControls />
+
+          {ActiveMissionComponent && <ActiveMissionComponent />}
+
+          {paused && !activeMission && <PauseMenu />}
+        </>
+      )}
+
+      {finaleActive && (
+        <div className="absolute inset-0 z-40 flex items-end justify-center pb-16 pointer-events-none">
+          <div className="glass-panel rounded-2xl px-6 py-4 text-center animate-fadeIn">
+            <p className="text-lg font-bold text-[#F5C76B]">ภารกิจสำเร็จครบทั้งหมด!</p>
+            <p className="text-sm text-white/70 mt-1">กำลังพาคุณชมเมืองที่คุณสร้างขึ้น...</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
