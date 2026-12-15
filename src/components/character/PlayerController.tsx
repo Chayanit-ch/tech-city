@@ -1,25 +1,40 @@
-import { useMemo, useRef, type RefObject } from "react";
+import { useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import Character from "./Character";
 import { useKeyboard } from "../../hooks/useKeyboard";
 import { joystickVector, touchInteract } from "../../systems/inputState";
-import { stepMovement } from "../../systems/movement";
-import { BUILDING_PLOTS } from "../../data/buildings";
-import { MISSION_ZONES, findNearbyZone } from "../../systems/missionManager";
+import { PLAYER_SPAWN, moveWithCollision, buildWalkRoute } from "../../townkit";
+import { findNearbyZone } from "../../systems/missionZones";
 import { useGameStore } from "../../store/gameStore";
-import type { Obstacle } from "../../systems/collision";
+import { MISSION_ORDER } from "../../types";
+
+const AUTO_WALK_ARRIVE_DIST = 1.4;
+/** Person NPCs are ~1.22 units tall at scale 1; the player should read as ~1.3x that. */
+const CHARACTER_SCALE = 1.6;
+
+function GlowRing() {
+  const ref = useRef<THREE.Mesh>(null);
+  useFrame(({ clock }) => {
+    if (!ref.current) return;
+    const mat = ref.current.material as THREE.MeshStandardMaterial;
+    mat.opacity = 0.45 + Math.sin(clock.getElapsedTime() * 3) * 0.15;
+  });
+  return (
+    <mesh ref={ref} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.03, 0]}>
+      <ringGeometry args={[0.32, 0.46, 32]} />
+      <meshStandardMaterial color="#39C6D8" emissive="#39C6D8" emissiveIntensity={1.2} transparent opacity={0.5} />
+    </mesh>
+  );
+}
+
+const WAYPOINT_ARRIVE_DIST = 0.6;
 
 export default function PlayerController({ playerRef }: { playerRef: RefObject<THREE.Group | null> }) {
   const group = playerRef;
   const keys = useKeyboard();
   const prevInteract = useRef(false);
-
-  const obstacles: Obstacle[] = useMemo(() => {
-    const plotObstacles = BUILDING_PLOTS.map((p) => ({ position: p.position, radius: 1.1 }));
-    const zoneObstacles = MISSION_ZONES.map((z) => ({ position: z.position, radius: 1.6 }));
-    return [...plotObstacles, ...zoneObstacles];
-  }, []);
+  const route = useRef<{ target: [number, number]; waypoints: [number, number][]; idx: number } | null>(null);
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
@@ -31,6 +46,7 @@ export default function PlayerController({ playerRef }: { playerRef: RefObject<T
 
     let dirX = 0;
     let dirZ = 0;
+    let manualInput = false;
     if (inputActive) {
       if (keys.current.forward) dirZ -= 1;
       if (keys.current.backward) dirZ += 1;
@@ -38,6 +54,43 @@ export default function PlayerController({ playerRef }: { playerRef: RefObject<T
       if (keys.current.right) dirX += 1;
       dirX += joystickVector.x;
       dirZ += joystickVector.y;
+      manualInput = dirX !== 0 || dirZ !== 0;
+
+      if (manualInput && s.autoWalkTarget) {
+        s.setAutoWalkTarget(null);
+        route.current = null;
+      } else if (!manualInput && s.autoWalkTarget) {
+        const target = s.autoWalkTarget;
+        const [x, , z] = g.position.toArray();
+        if (!route.current || route.current.target[0] !== target[0] || route.current.target[1] !== target[1]) {
+          route.current = { target, waypoints: buildWalkRoute(x, z, target[0], target[1]), idx: 0 };
+        }
+        const r = route.current;
+        let [wx, wz] = r.waypoints[r.idx];
+        let toX = wx - x;
+        let toZ = wz - z;
+        let dist = Math.sqrt(toX * toX + toZ * toZ);
+        const isLast = r.idx === r.waypoints.length - 1;
+        const arriveDist = isLast ? AUTO_WALK_ARRIVE_DIST : WAYPOINT_ARRIVE_DIST;
+        if (dist <= arriveDist) {
+          if (isLast) {
+            s.setAutoWalkTarget(null);
+            route.current = null;
+          } else {
+            r.idx += 1;
+            [wx, wz] = r.waypoints[r.idx];
+            toX = wx - x;
+            toZ = wz - z;
+            dist = Math.sqrt(toX * toX + toZ * toZ);
+          }
+        }
+        if (route.current) {
+          dirX = dist > 0 ? toX / dist : 0;
+          dirZ = dist > 0 ? toZ / dist : 0;
+        }
+      } else {
+        route.current = null;
+      }
     }
 
     const len = Math.sqrt(dirX * dirX + dirZ * dirZ);
@@ -47,7 +100,8 @@ export default function PlayerController({ playerRef }: { playerRef: RefObject<T
     }
 
     const [x, , z] = g.position.toArray();
-    const [nx, nz] = stepMovement(x, z, dirX, dirZ, delta, obstacles);
+    const speed = 5.2 * delta;
+    const [nx, nz] = moveWithCollision(x, z, dirX * speed, dirZ * speed);
     g.position.set(nx, 0, nz);
     g.userData.speed = len;
 
@@ -58,22 +112,28 @@ export default function PlayerController({ playerRef }: { playerRef: RefObject<T
       g.rotation.y += diff * Math.min(1, delta * 10);
     }
 
-    const zone = findNearbyZone([nx, 0, nz]);
+    const zone = findNearbyZone(nx, nz);
     const zoneId = zone?.id ?? null;
     if (s.nearbyZoneId !== zoneId) s.setNearbyZoneId(zoneId);
+
+    const nextMissionId = MISSION_ORDER.find((id) => !s.missions[id].completed) ?? null;
 
     const interactNow = keys.current.interact || touchInteract.pressed;
     const interactEdge = interactNow && !prevInteract.current;
     prevInteract.current = interactNow;
 
-    if (interactEdge && zone && inputActive && !s.missions[zone.id].completed) {
+    if (interactEdge && zone && inputActive && zone.id === nextMissionId) {
+      s.setAutoWalkTarget(null);
       s.setActiveMission(zone.id);
     }
   });
 
   return (
-    <group ref={group} position={[0, 0, 10]}>
-      <Character />
+    <group ref={group} position={PLAYER_SPAWN}>
+      <group scale={CHARACTER_SCALE}>
+        <Character />
+      </group>
+      <GlowRing />
     </group>
   );
 }

@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useRef } from "react";
 import { Canvas } from "@react-three/fiber";
+import { PerformanceMonitor } from "@react-three/drei";
 import CityScene from "./CityScene";
 import HUD from "../components/ui/HUD";
 import MobileControls from "../components/ui/MobileControls";
@@ -23,18 +24,19 @@ export default function GameScreen() {
   const activeMission = useGameStore((s) => s.activeMission);
   const paused = useGameStore((s) => s.paused);
   const setPaused = useGameStore((s) => s.setPaused);
-  const startTime = useGameStore((s) => s.startTime);
-  const startRun = useGameStore((s) => s.startRun);
   const endRun = useGameStore((s) => s.endRun);
+  const submitResult = useGameStore((s) => s.submitResult);
   const missions = useGameStore((s) => s.missions);
+  const finalScore = useGameStore((s) => s.finalScore);
   const finaleActive = useGameStore((s) => s.finaleActive);
   const setFinaleActive = useGameStore((s) => s.setFinaleActive);
   const setScreen = useGameStore((s) => s.setScreen);
   const muted = useGameStore((s) => s.muted);
+  const lowPerfMode = useGameStore((s) => s.lowPerfMode);
+  const setLowPerfMode = useGameStore((s) => s.setLowPerfMode);
   const finaleTriggered = useRef(false);
 
   useEffect(() => {
-    if (!startTime) startRun();
     resumeAudio();
     startAmbientMusic(muted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -54,20 +56,22 @@ export default function GameScreen() {
   useEffect(() => {
     const allDone =
       missions.planner.completed && missions.puzzle.completed && missions.detective.completed && missions.future.completed;
-    if (allDone && !finaleTriggered.current) {
+    if (allDone && !finaleTriggered.current && finalScore === null) {
       finaleTriggered.current = true;
+      endRun();
       const t1 = setTimeout(() => setFinaleActive(true), 600);
       const t2 = setTimeout(() => {
-        endRun();
-        setFinaleActive(false);
-        setScreen("result");
+        submitResult().finally(() => {
+          setFinaleActive(false);
+          setScreen("result");
+        });
       }, 600 + 3400);
       return () => {
         clearTimeout(t1);
         clearTimeout(t2);
       };
     }
-  }, [missions, setFinaleActive, endRun, setScreen]);
+  }, [missions, setFinaleActive, endRun, submitResult, setScreen, finalScore]);
 
   const ActiveMissionComponent = activeMission ? MISSION_COMPONENTS[activeMission] : null;
 
@@ -75,13 +79,14 @@ export default function GameScreen() {
     <div className="absolute inset-0 z-0 bg-[#A9D8EE]">
       <div className="absolute inset-0 z-0">
         <Canvas
-          shadows
-          camera={{ fov: 42, near: 0.1, far: 120 }}
-          dpr={[1, 1.75]}
-          gl={{ preserveDrawingBuffer: true }}
+          shadows={lowPerfMode ? false : "soft"}
+          camera={{ fov: 30, near: 1, far: 250 }}
+          dpr={lowPerfMode ? 1.25 : 1.5}
+          gl={{ preserveDrawingBuffer: true, antialias: !lowPerfMode }}
         >
+          <PerformanceMonitor onDecline={() => setLowPerfMode(true)} />
           <Suspense fallback={null}>
-            <CityScene />
+            <CityScene lowPerfMode={lowPerfMode} />
           </Suspense>
         </Canvas>
       </div>

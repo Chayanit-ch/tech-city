@@ -32,18 +32,12 @@ const STEPS = [
 
 export default function TutorialScreen() {
   const setScreen = useGameStore((s) => s.setScreen);
-  const markTutorialSeen = useGameStore((s) => s.markTutorialSeen);
-  const nickname = useGameStore((s) => s.nickname);
+  const runContent = useGameStore((s) => s.runContent);
   const muted = useGameStore((s) => s.muted);
 
   const handleContinue = () => {
     playSfx("click", muted);
-    markTutorialSeen();
-    if (nickname.trim()) {
-      setScreen("game");
-    } else {
-      setScreen("landing");
-    }
+    setScreen(runContent ? "game" : "landing");
   };
 
   return (

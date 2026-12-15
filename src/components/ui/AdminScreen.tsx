@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Lock, ShieldAlert, Trash2, Users, TrendingUp, Award } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
-import { getLocalLeaderboard } from "../../services/storageService";
+import { clearLocalLeaderboard, getLocalLeaderboard } from "../../services/storageService";
 import type { LeaderboardEntry } from "../../types";
 
 const ADMIN_PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD as string | undefined;
@@ -34,7 +34,7 @@ export default function AdminScreen() {
 
   const handleReset = () => {
     if (!confirm("ล้างข้อมูลอันดับทั้งหมดในเบราว์เซอร์นี้หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้")) return;
-    localStorage.removeItem("techcity_leaderboard_v1");
+    clearLocalLeaderboard();
     setEntries([]);
   };
 

@@ -1,5 +1,14 @@
-import { BUILDINGS, STARTING_BUDGET } from "../data/buildings";
-import type { BuildingType, MissionState } from "../types";
+import { findBuilding } from "../data/buildings";
+import type {
+  CrisisCase,
+  Dilemma,
+  CityBrief,
+  DetectiveAnswer,
+  FutureAnswer,
+  MissionState,
+  PlannerAnswer,
+  PuzzleAnswer,
+} from "../types";
 
 export const MISSION_MAX = {
   planner: 150,
@@ -9,77 +18,73 @@ export const MISSION_MAX = {
 } as const;
 
 export const TOTAL_MAX = 500;
+export const STARTING_BUDGET = 100;
 
 function clamp(value: number, max: number): number {
   return Math.max(0, Math.min(max, Math.round(value)));
 }
 
 /**
- * Rewards covering all three development dimensions (career/health, education,
- * industry+culture) and sensible budget usage rather than just building count.
+ * Rewards covering the brief's problems and touching all three development
+ * dimensions, not simply building the most structures.
  */
-export function scorePlanner(builtTypes: BuildingType[]): number {
-  const unique = new Set(builtTypes);
-  const max = MISSION_MAX.planner;
+export function scorePlanner(brief: CityBrief, answer: PlannerAnswer): number {
+  const built = answer.builtTypes;
+  if (built.length === 0) return 0;
 
-  if (unique.size === 0) return 0;
+  const needsCovered = brief.problems.filter((problem) =>
+    problem.solvedBy.some((type) => built.includes(type))
+  ).length;
+  const needsScore = needsCovered * 25;
 
-  const coverageScore = (unique.size / BUILDINGS.length) * 80;
+  const dimensions = new Set<string>();
+  for (const type of built) {
+    const def = findBuilding(type);
+    def?.dimensions.forEach((d) => dimensions.add(d));
+  }
+  const balanceScore = dimensions.size >= 3 ? 45 : dimensions.size === 2 ? 20 : 0;
 
-  const spent = builtTypes.reduce((sum, type) => {
-    const b = BUILDINGS.find((x) => x.id === type);
-    return sum + (b?.cost ?? 0);
-  }, 0);
-  const utilization = Math.min(spent / STARTING_BUDGET, 1);
-  const efficiencyScore = utilization * 40;
+  const spent = built.reduce((sum, type) => sum + (findBuilding(type)?.cost ?? 0), 0);
+  const budgetScore = spent > STARTING_BUDGET ? 0 : spent >= 80 ? 30 : spent >= 60 ? 15 : 0;
 
-  const balanceBonus = unique.size >= 3 ? 30 : unique.size === 2 ? 15 : 0;
-
-  return clamp(coverageScore + efficiencyScore + balanceBonus, max);
+  return clamp(needsScore + balanceScore + budgetScore, MISSION_MAX.planner);
 }
 
-export function scorePuzzle(matches: Record<string, string>): number {
-  const correctMap: Record<string, string> = {
-    doctor: "ai",
-    sensor: "iot",
-    heritage: "vr",
-    employment: "bigdata",
-  };
-  let correct = 0;
-  for (const [target, tech] of Object.entries(matches)) {
-    if (correctMap[target] === tech) correct += 1;
+/** 20 pts for a first-try correct match, 10 pts if it took 2+ tries, 0 if never correct. */
+export function scorePuzzle(answer: PuzzleAnswer): number {
+  let total = 0;
+  for (const m of Object.values(answer.matches)) {
+    if (!m.correct) continue;
+    total += m.attempts <= 1 ? 20 : 10;
   }
-  return clamp(correct * 25, MISSION_MAX.puzzle);
+  return clamp(total, MISSION_MAX.puzzle);
 }
 
-export function scoreDetective(choiceQuality: "best" | "mid" | "bad" | "poor" | null): number {
-  switch (choiceQuality) {
-    case "best":
-      return MISSION_MAX.detective;
-    case "mid":
-      return clamp(MISSION_MAX.detective * 0.55, MISSION_MAX.detective);
-    case "poor":
-      return clamp(MISSION_MAX.detective * 0.25, MISSION_MAX.detective);
-    case "bad":
-      return clamp(MISSION_MAX.detective * 0.1, MISSION_MAX.detective);
-    default:
-      return 0;
-  }
+export function scoreDetective(crisisCase: CrisisCase, answer: DetectiveAnswer): number {
+  const redHerring = crisisCase.clues.find((c) => !c.relevant);
+  const redHerringScore = redHerring && answer.irrelevantClueId === redHerring.id ? 25 : 0;
+
+  const cause = crisisCase.causes.find((c) => c.id === answer.causeId);
+  const causeScore = cause?.quality === "best" ? 40 : 0;
+
+  const solution = crisisCase.solutions.find((s) => s.id === answer.solutionId);
+  const solutionScore = solution?.quality === "best" ? 60 : solution?.quality === "partial" ? 30 : 0;
+
+  return clamp(redHerringScore + causeScore + solutionScore, MISSION_MAX.detective);
 }
 
-export function scoreFuture(choiceQuality: "best" | "mid" | "bad" | "poor" | null): number {
-  switch (choiceQuality) {
-    case "best":
-      return MISSION_MAX.future;
-    case "mid":
-      return clamp(MISSION_MAX.future * 0.5, MISSION_MAX.future);
-    case "poor":
-      return clamp(MISSION_MAX.future * 0.25, MISSION_MAX.future);
-    case "bad":
-      return clamp(MISSION_MAX.future * 0.1, MISSION_MAX.future);
-    default:
-      return 0;
-  }
+export function scoreFuture(dilemma: Dilemma, answer: FutureAnswer): number {
+  const plan = dilemma.plans.find((p) => p.id === answer.planId);
+  const planScore = plan?.quality === "best" ? 60 : plan?.quality === "partial" ? 30 : 0;
+
+  const relevantSelected = answer.safeguardIds.filter((id) =>
+    dilemma.safeguards.some((s) => s.id === id && s.relevant)
+  ).length;
+  const safeguardScore = Math.min(2, relevantSelected) * 25;
+
+  const riskBonus = plan?.quality !== "harmful" && relevantSelected >= 1 ? 15 : 0;
+
+  return clamp(planScore + safeguardScore + riskBonus, MISSION_MAX.future);
 }
 
 export function totalScore(missions: MissionState): number {

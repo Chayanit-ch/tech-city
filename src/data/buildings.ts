@@ -6,13 +6,11 @@ export const BUILDINGS: BuildingDef[] = [
     name: "โรงพยาบาลอัจฉริยะ",
     nameEn: "Smart Hospital",
     cost: 35,
-    tech: "AI และ Big Data",
-    description: "ใช้ AI วิเคราะห์ข้อมูลสุขภาพเพื่อช่วยแพทย์วินิจฉัยได้แม่นยำขึ้น",
-    purpose: [
-      "ช่วยวิเคราะห์ข้อมูลสุขภาพ",
-      "สนับสนุนบุคลากรทางการแพทย์",
-      "ยกระดับบริการสาธารณสุข",
-    ],
+    tech: "AI + Big Data + Telemedicine",
+    description: "ใช้ AI วิเคราะห์ข้อมูลสุขภาพและการแพทย์ทางไกลเพื่อลดระยะทางในการเข้าถึงบริการ",
+    purpose: ["ช่วยวิเคราะห์ข้อมูลสุขภาพ", "สนับสนุนบุคลากรทางการแพทย์", "ลดระยะทางด้วยการแพทย์ทางไกล"],
+    dimensions: ["สังคม"],
+    reportRef: "2.3.3",
     color: "#91D9C1",
     accentColor: "#39C6D8",
   },
@@ -21,13 +19,11 @@ export const BUILDINGS: BuildingDef[] = [
     name: "โรงเรียนอัจฉริยะ",
     nameEn: "Smart School",
     cost: 25,
-    tech: "Digital Learning และ Cloud Computing",
+    tech: "Cloud Computing + ห้องเรียนออนไลน์",
     description: "เปิดโอกาสให้ทุกคนเข้าถึงการเรียนรู้ผ่านระบบดิจิทัลได้ทุกที่",
-    purpose: [
-      "เพิ่มโอกาสทางการศึกษา",
-      "สนับสนุนการเรียนออนไลน์",
-      "สร้างแหล่งเรียนรู้ดิจิทัล",
-    ],
+    purpose: ["เพิ่มโอกาสทางการศึกษา", "สนับสนุนการเรียนออนไลน์", "เก็บสื่อการเรียนรู้บน Cloud"],
+    dimensions: ["สังคม"],
+    reportRef: "2.3.2",
     color: "#F5C76B",
     accentColor: "#4169E1",
   },
@@ -36,13 +32,11 @@ export const BUILDINGS: BuildingDef[] = [
     name: "โรงงานอัจฉริยะ",
     nameEn: "Smart Factory",
     cost: 40,
-    tech: "Automation และ Robotics",
+    tech: "Automation + Robotics",
     description: "ใช้หุ่นยนต์และระบบอัตโนมัติเพิ่มประสิทธิภาพการผลิต",
-    purpose: [
-      "เพิ่มประสิทธิภาพการผลิต",
-      "ส่งเสริมภาคอุตสาหกรรม",
-      "สร้างความต้องการทักษะใหม่",
-    ],
+    purpose: ["เพิ่มประสิทธิภาพการผลิต", "ส่งเสริมภาคอุตสาหกรรม", "สร้างความต้องการทักษะใหม่"],
+    dimensions: ["อาชีพ"],
+    reportRef: "2.2.3",
     color: "#8875E8",
     accentColor: "#F5C76B",
   },
@@ -51,13 +45,11 @@ export const BUILDINGS: BuildingDef[] = [
     name: "พิพิธภัณฑ์ดิจิทัล",
     nameEn: "Digital Museum",
     cost: 20,
-    tech: "VR และ Digital Technology",
+    tech: "VR / AR + สแกน 3 มิติ",
     description: "อนุรักษ์มรดกทางวัฒนธรรมให้เข้าถึงง่ายผ่านเทคโนโลยีเสมือนจริง",
-    purpose: [
-      "อนุรักษ์มรดกทางวัฒนธรรม",
-      "เผยแพร่ภูมิปัญญาท้องถิ่น",
-      "สนับสนุนการเรียนรู้เชิงวัฒนธรรม",
-    ],
+    purpose: ["อนุรักษ์มรดกทางวัฒนธรรม", "เผยแพร่ภูมิปัญญาท้องถิ่น", "สนับสนุนการเรียนรู้เชิงวัฒนธรรม"],
+    dimensions: ["วัฒนธรรม"],
+    reportRef: "2.4.3",
     color: "#4169E1",
     accentColor: "#91D9C1",
   },
@@ -65,11 +57,6 @@ export const BUILDINGS: BuildingDef[] = [
 
 export const STARTING_BUDGET = 100;
 
-export const BUILDING_PLOTS = [
-  { id: "plot-1", position: [-8, 0, -19] as [number, number, number] },
-  { id: "plot-2", position: [-4.5, 0, -21] as [number, number, number] },
-  { id: "plot-3", position: [4.5, 0, -21] as [number, number, number] },
-  { id: "plot-4", position: [8, 0, -19] as [number, number, number] },
-  { id: "plot-5", position: [-8, 0, -9] as [number, number, number] },
-  { id: "plot-6", position: [8, 0, -9] as [number, number, number] },
-];
+export function findBuilding(id: string) {
+  return BUILDINGS.find((b) => b.id === id);
+}

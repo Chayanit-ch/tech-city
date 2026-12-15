@@ -31,7 +31,7 @@ const Character = ({ bodyColor = "#39C6D8", accentColor = "#F5C76B" }: Character
     if (rightArm.current) rightArm.current.rotation.x = swing;
     if (leftLeg.current) leftLeg.current.rotation.x = swing;
     if (rightLeg.current) rightLeg.current.rotation.x = -swing;
-    if (bob.current) bob.current.position.y = 0.9 + bobAmount;
+    if (bob.current) bob.current.position.y = 0.43 + bobAmount;
   });
 
   return (

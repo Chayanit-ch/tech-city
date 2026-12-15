@@ -1,4 +1,4 @@
-import { Play, Home, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { Play, Home, RotateCcw, Volume2, VolumeX, Zap, ZapOff } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
 import { setMusicMuted } from "../../utils/audio";
 import { playSfx } from "../../utils/audio";
@@ -6,9 +6,11 @@ import { playSfx } from "../../utils/audio";
 export default function PauseMenu() {
   const setPaused = useGameStore((s) => s.setPaused);
   const setScreen = useGameStore((s) => s.setScreen);
-  const resetGame = useGameStore((s) => s.resetGame);
+  const startNewRun = useGameStore((s) => s.startNewRun);
   const muted = useGameStore((s) => s.muted);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
+  const lowPerfMode = useGameStore((s) => s.lowPerfMode);
+  const setLowPerfMode = useGameStore((s) => s.setLowPerfMode);
 
   return (
     <div className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -36,7 +38,17 @@ export default function PauseMenu() {
         <button
           onClick={() => {
             playSfx("click", muted);
-            resetGame();
+            setLowPerfMode(!lowPerfMode);
+          }}
+          className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
+        >
+          {lowPerfMode ? <ZapOff size={16} /> : <Zap size={16} />}
+          {lowPerfMode ? "ปิดโหมดประหยัดพลังงาน" : "เปิดโหมดประหยัดพลังงาน"}
+        </button>
+        <button
+          onClick={async () => {
+            playSfx("click", muted);
+            await startNewRun();
             setPaused(false);
           }}
           className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
@@ -47,7 +59,6 @@ export default function PauseMenu() {
           onClick={() => {
             playSfx("click", muted);
             setPaused(false);
-            resetGame();
             setScreen("landing");
           }}
           className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Trophy, RotateCcw, Home, Building2 } from "lucide-react";
+import { Trophy, RotateCcw, Home, Building2, BookOpen, AlertCircle } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
 import { getGrade, MISSION_MAX, TOTAL_MAX, totalScore } from "../../systems/scoring";
-import { submitScore } from "../../services/leaderboardService";
+import { KNOWLEDGE_CARDS } from "../../systems/codex";
+import { buildReview } from "../../systems/review";
 import { playSfx } from "../../utils/audio";
 
 const MISSION_LABELS: { key: "planner" | "puzzle" | "detective" | "future"; label: string }[] = [
@@ -14,18 +15,26 @@ const MISSION_LABELS: { key: "planner" | "puzzle" | "detective" | "future"; labe
 
 export default function ResultScreen() {
   const missions = useGameStore((s) => s.missions);
+  const runContent = useGameStore((s) => s.runContent);
   const nickname = useGameStore((s) => s.nickname);
-  const elapsedSeconds = useGameStore((s) => s.elapsedSeconds);
+  const roomCode = useGameStore((s) => s.roomCode);
+  const totalMissionTimeSec = useGameStore((s) => s.totalMissionTimeSec());
   const setScreen = useGameStore((s) => s.setScreen);
-  const resetGame = useGameStore((s) => s.resetGame);
-  const setLastLeaderboardRank = useGameStore((s) => s.setLastLeaderboardRank);
+  const startNewRun = useGameStore((s) => s.startNewRun);
   const muted = useGameStore((s) => s.muted);
+  const justUnlockedCardIds = useGameStore((s) => s.justUnlockedCardIds);
+  const finalScore = useGameStore((s) => s.finalScore);
+  const finalRank = useGameStore((s) => s.finalRank);
+  const leaderboardMode = useGameStore((s) => s.leaderboardMode);
 
-  const score = totalScore(missions);
+  const score = finalScore ?? totalScore(missions);
   const grade = getGrade(score);
-  const time = elapsedSeconds();
+  const time = totalMissionTimeSec;
   const [displayScore, setDisplayScore] = useState(0);
-  const [submitted, setSubmitted] = useState(false);
+  const [restarting, setRestarting] = useState(false);
+
+  const learnedThisRun = KNOWLEDGE_CARDS.filter((c) => justUnlockedCardIds.includes(c.id));
+  const reviewItems = runContent ? buildReview(runContent, missions) : [];
 
   useEffect(() => {
     playSfx("celebrate", muted);
@@ -40,25 +49,16 @@ export default function ResultScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    if (submitted) return;
-    setSubmitted(true);
-    submitScore({
-      nickname: nickname || "ผู้เล่นนิรนาม",
-      score,
-      timeSeconds: time,
-      missionScores: {
-        planner: missions.planner.score,
-        puzzle: missions.puzzle.score,
-        detective: missions.detective.score,
-        future: missions.future.score,
-      },
-    }).then(({ rank }) => setLastLeaderboardRank(rank));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const mm = Math.floor(time / 60);
   const ss = time % 60;
+
+  const handleReplay = async () => {
+    playSfx("click", muted);
+    setRestarting(true);
+    await startNewRun();
+    setRestarting(false);
+    setScreen("game");
+  };
 
   return (
     <div className="absolute inset-0 z-10 bg-gradient-to-b from-[#101B35] via-[#16224a] to-[#101B35] flex flex-col items-center justify-start px-4 py-8 overflow-y-auto">
@@ -75,7 +75,15 @@ export default function ResultScreen() {
         <div className="text-6xl sm:text-7xl font-extrabold tabular-nums bg-gradient-to-r from-[#39C6D8] to-[#8875E8] bg-clip-text text-transparent">
           {displayScore}
         </div>
-        <p className="text-white/50 text-sm mt-1">จาก {TOTAL_MAX} คะแนน · เวลา {mm}:{ss.toString().padStart(2, "0")}</p>
+        <p className="text-white/50 text-sm mt-1">
+          จาก {TOTAL_MAX} คะแนน · เวลาภารกิจ {mm}:{ss.toString().padStart(2, "0")}
+        </p>
+        {roomCode && (
+          <p className="text-xs text-white/40 mt-1">
+            ห้อง {roomCode} {finalRank ? `· อันดับ #${finalRank}` : ""} ·{" "}
+            {leaderboardMode === "cloud" ? "บันทึกแบบ LIVE" : "บันทึกแบบ LOCAL"}
+          </p>
+        )}
       </div>
 
       <p className="max-w-md text-center text-sm text-white/75 mt-4 leading-relaxed glass-panel rounded-xl px-4 py-3">
@@ -106,6 +114,40 @@ export default function ResultScreen() {
         })}
       </div>
 
+      {learnedThisRun.length > 0 && (
+        <div className="w-full max-w-md mt-6">
+          <p className="text-sm font-semibold text-[#91D9C1] mb-2 flex items-center gap-2">
+            <BookOpen size={16} /> สิ่งที่คุณได้เรียนรู้รอบนี้
+          </p>
+          <div className="flex flex-col gap-2">
+            {learnedThisRun.map((c) => (
+              <div key={c.id} className="glass-panel rounded-lg px-3 py-2">
+                <p className="text-sm font-medium">{c.title}</p>
+                <p className="text-xs text-white/60 leading-relaxed">{c.fact}</p>
+                <p className="text-[10px] text-white/35 mt-1">📘 รายงาน {c.reportRef}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {reviewItems.length > 0 && (
+        <div className="w-full max-w-md mt-6">
+          <p className="text-sm font-semibold text-[#F5C76B] mb-2 flex items-center gap-2">
+            <AlertCircle size={16} /> จุดที่ควรทบทวน
+          </p>
+          <div className="flex flex-col gap-2">
+            {reviewItems.map((item, i) => (
+              <div key={i} className="glass-panel rounded-lg px-3 py-2">
+                <p className="text-sm font-medium">{item.title}</p>
+                <p className="text-xs text-white/60 leading-relaxed">{item.detail}</p>
+                {item.reportRef && <p className="text-[10px] text-white/35 mt-1">📘 รายงาน {item.reportRef}</p>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="w-full max-w-md mt-6 flex flex-col sm:flex-row gap-2">
         <button
           onClick={() => {
@@ -126,21 +168,17 @@ export default function ResultScreen() {
           <Trophy size={16} /> ดู Leaderboard
         </button>
       </div>
-      <div className="w-full max-w-md mt-2 flex flex-col sm:flex-row gap-2">
+      <div className="w-full max-w-md mt-2 flex flex-col sm:flex-row gap-2 pb-8">
         <button
-          onClick={() => {
-            playSfx("click", muted);
-            resetGame();
-            setScreen("game");
-          }}
-          className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition"
+          onClick={handleReplay}
+          disabled={restarting}
+          className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition disabled:opacity-60"
         >
-          <RotateCcw size={16} /> เล่นอีกครั้ง
+          <RotateCcw size={16} /> {restarting ? "กำลังสุ่มเมืองใหม่..." : "เล่นอีกครั้ง"}
         </button>
         <button
           onClick={() => {
             playSfx("click", muted);
-            resetGame();
             setScreen("landing");
           }}
           className="flex-1 py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
