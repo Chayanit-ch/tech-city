@@ -12,6 +12,8 @@ import { MISSION_ORDER } from "../../types";
 const AUTO_WALK_ARRIVE_DIST = 1.4;
 /** Person NPCs are ~1.22 units tall at scale 1; the player should read as ~1.3x that. */
 const CHARACTER_SCALE = 1.6;
+const JUMP_SPEED = 5.5;
+const GRAVITY = 16;
 
 function GlowRing() {
   const ref = useRef<THREE.Mesh>(null);
@@ -32,8 +34,12 @@ const WAYPOINT_ARRIVE_DIST = 0.6;
 
 export default function PlayerController({ playerRef }: { playerRef: RefObject<THREE.Group | null> }) {
   const group = playerRef;
+  const characterGroup = useRef<THREE.Group>(null);
   const keys = useKeyboard();
   const prevInteract = useRef(false);
+  const prevJump = useRef(false);
+  const jumpVel = useRef(0);
+  const jumpY = useRef(0);
   const route = useRef<{ target: [number, number]; waypoints: [number, number][]; idx: number } | null>(null);
 
   useFrame((_, rawDelta) => {
@@ -126,11 +132,25 @@ export default function PlayerController({ playerRef }: { playerRef: RefObject<T
       s.setAutoWalkTarget(null);
       s.setActiveMission(zone.id);
     }
+
+    const jumpNow = keys.current.jump;
+    const jumpEdge = jumpNow && !prevJump.current;
+    prevJump.current = jumpNow;
+    if (jumpEdge && inputActive && jumpY.current <= 0) {
+      jumpVel.current = JUMP_SPEED;
+    }
+    jumpVel.current -= GRAVITY * delta;
+    jumpY.current = Math.max(0, jumpY.current + jumpVel.current * delta);
+    if (jumpY.current <= 0) {
+      jumpY.current = 0;
+      jumpVel.current = 0;
+    }
+    if (characterGroup.current) characterGroup.current.position.y = jumpY.current;
   });
 
   return (
     <group ref={group} position={PLAYER_SPAWN}>
-      <group scale={CHARACTER_SCALE}>
+      <group ref={characterGroup} scale={CHARACTER_SCALE}>
         <Character />
       </group>
       <GlowRing />

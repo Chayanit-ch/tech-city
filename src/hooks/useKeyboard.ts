@@ -6,10 +6,11 @@ export interface KeyState {
   left: boolean;
   right: boolean;
   interact: boolean;
+  jump: boolean;
   pause: boolean;
 }
 
-const MOVE_KEYS = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
+const MOVE_KEYS = new Set(["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright", " "]);
 
 export function useKeyboard() {
   const state = useRef<KeyState>({
@@ -18,6 +19,7 @@ export function useKeyboard() {
     left: false,
     right: false,
     interact: false,
+    jump: false,
     pause: false,
   });
 
@@ -29,7 +31,8 @@ export function useKeyboard() {
       if (k === "s" || k === "arrowdown") state.current.backward = true;
       if (k === "a" || k === "arrowleft") state.current.left = true;
       if (k === "d" || k === "arrowright") state.current.right = true;
-      if (k === "e" || k === " ") state.current.interact = true;
+      if (k === "e") state.current.interact = true;
+      if (k === " ") state.current.jump = true;
       if (k === "escape") state.current.pause = true;
     };
     const up = (e: KeyboardEvent) => {
@@ -38,7 +41,8 @@ export function useKeyboard() {
       if (k === "s" || k === "arrowdown") state.current.backward = false;
       if (k === "a" || k === "arrowleft") state.current.left = false;
       if (k === "d" || k === "arrowright") state.current.right = false;
-      if (k === "e" || k === " ") state.current.interact = false;
+      if (k === "e") state.current.interact = false;
+      if (k === " ") state.current.jump = false;
       if (k === "escape") state.current.pause = false;
     };
     window.addEventListener("keydown", down);

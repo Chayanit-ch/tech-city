@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -13,7 +13,6 @@ export function requestCameraReset() {
 const FOLLOW_OFFSET = new THREE.Vector3(14, 16, 16);
 const MIN_DIST = 14;
 const MAX_DIST = 38;
-const AZIMUTH_RANGE = Math.PI / 3; // ±60°
 const MIN_POLAR = THREE.MathUtils.degToRad(35);
 const MAX_POLAR = THREE.MathUtils.degToRad(60);
 const FLY_DURATION = 1.5;
@@ -26,8 +25,6 @@ export default function CameraRig({ playerRef }: { playerRef: RefObject<THREE.Gr
   const finaleT = useRef(0);
   const flyStartCam = useRef(new THREE.Vector3());
   const flyActive = useRef(false);
-
-  const defaultAzimuth = useMemo(() => new THREE.Spherical().setFromVector3(FOLLOW_OFFSET).theta, []);
 
   useEffect(() => {
     if (!initialized.current && playerRef.current) {
@@ -98,8 +95,6 @@ export default function CameraRig({ playerRef }: { playerRef: RefObject<THREE.Gr
       dampingFactor={0.08}
       minDistance={MIN_DIST}
       maxDistance={MAX_DIST}
-      minAzimuthAngle={defaultAzimuth - AZIMUTH_RANGE}
-      maxAzimuthAngle={defaultAzimuth + AZIMUTH_RANGE}
       minPolarAngle={MIN_POLAR}
       maxPolarAngle={MAX_POLAR}
       rotateSpeed={0.5}

@@ -47,7 +47,17 @@ export interface TechApplication {
   explanation: string;
 }
 
-export type TechId = "ai" | "bigdata" | "iot" | "cloud" | "robotics" | "vr" | "ar";
+export type TechId =
+  | "ai"
+  | "bigdata"
+  | "iot"
+  | "cloud"
+  | "robotics"
+  | "vr"
+  | "ar"
+  | "5g"
+  | "blockchain"
+  | "biotech";
 
 export interface TechPoolEntry {
   id: TechId;
