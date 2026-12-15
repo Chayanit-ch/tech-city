@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin";
-import { validateRoomCode, normalizeRoomCode, nicknameKey } from "../src/systems/validation";
-import { pickRun } from "../src/systems/pickRun";
-import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle, totalScore } from "../src/systems/scoring";
+import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
+import { validateRoomCode, normalizeRoomCode, nicknameKey } from "../src/systems/validation.js";
+import { pickRun } from "../src/systems/pickRun.js";
+import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle, totalScore } from "../src/systems/scoring.js";
 import type {
   DetectiveAnswer,
   FutureAnswer,

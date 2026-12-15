@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin";
-import { generateRoomCode, normalizeRoomCode, validateRoomCode } from "../src/systems/validation";
+import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
+import { generateRoomCode, normalizeRoomCode, validateRoomCode } from "../src/systems/validation.js";
 
 type Action = "verifyPin" | "createRoom" | "openRoom" | "closeRoom" | "resetRoom";
 

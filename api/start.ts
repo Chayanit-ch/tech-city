@@ -1,8 +1,8 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin";
-import { validateNickname, validateRoomCode, normalizeRoomCode } from "../src/systems/validation";
-import { randomSeed } from "../src/systems/rng";
-import { pickRun, toRunContentIds } from "../src/systems/pickRun";
+import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
+import { validateNickname, validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
+import { randomSeed } from "../src/systems/rng.js";
+import { pickRun, toRunContentIds } from "../src/systems/pickRun.js";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });

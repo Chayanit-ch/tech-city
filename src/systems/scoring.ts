@@ -1,4 +1,4 @@
-import { findBuilding } from "../data/buildings";
+import { findBuilding } from "../data/buildings.js";
 import type {
   CrisisCase,
   Dilemma,
@@ -8,7 +8,7 @@ import type {
   MissionState,
   PlannerAnswer,
   PuzzleAnswer,
-} from "../types";
+} from "../types/index.js";
 
 export const MISSION_MAX = {
   planner: 150,

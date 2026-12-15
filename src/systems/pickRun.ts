@@ -1,9 +1,9 @@
-import type { RunContent, RunContentIds, SelectedTechPair, TechId } from "../types";
-import { CITY_BRIEFS } from "../data/cityBriefs";
-import { TECH_POOL } from "../data/techPairs";
-import { CRISIS_CASES } from "../data/crisisCases";
-import { DILEMMAS } from "../data/dilemmas";
-import { mulberry32, pickDistinct, pickOne } from "./rng";
+import type { RunContent, RunContentIds, SelectedTechPair, TechId } from "../types/index.js";
+import { CITY_BRIEFS } from "../data/cityBriefs.js";
+import { TECH_POOL } from "../data/techPairs.js";
+import { CRISIS_CASES } from "../data/crisisCases.js";
+import { DILEMMAS } from "../data/dilemmas.js";
+import { mulberry32, pickDistinct, pickOne } from "./rng.js";
 
 const TECH_COUNT = 5;
 
