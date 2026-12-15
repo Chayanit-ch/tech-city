@@ -87,9 +87,9 @@ export default function HostPage() {
 
   if (!authed) {
     return (
-      <div className="w-full h-full bg-gradient-to-b from-[#101B35] to-[#16224a] flex items-center justify-center px-4">
+      <div className="w-full h-full bg-linear-to-b from-[#101B35] to-[#16224a] flex items-center justify-center px-4">
         <div className="glass-panel rounded-2xl p-6 max-w-sm w-full flex flex-col gap-3 items-center">
-          <Lock size={28} className="text-[#39C6D8]" />
+          <Lock size={28} className="text-cyan" />
           <h1 className="font-bold text-lg">TECH CITY Host</h1>
           <input
             type="password"
@@ -97,10 +97,10 @@ export default function HostPage() {
             onChange={(e) => setPin(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleLogin()}
             placeholder="PIN ผู้ดูแล"
-            className="w-full px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 outline-none focus:border-[#39C6D8] text-center"
+            className="w-full px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 outline-none focus:border-cyan text-center"
           />
           {authError && <p className="text-red-300 text-xs">{authError}</p>}
-          <button onClick={handleLogin} className="w-full py-2.5 rounded-lg bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold">
+          <button onClick={handleLogin} className="w-full py-2.5 rounded-lg bg-linear-to-r from-cyan to-blue font-semibold">
             เข้าสู่ระบบ
           </button>
         </div>
@@ -109,7 +109,7 @@ export default function HostPage() {
   }
 
   return (
-    <div className="w-full h-full bg-gradient-to-b from-[#101B35] to-[#16224a] overflow-y-auto px-4 py-8 flex flex-col items-center">
+    <div className="w-full h-full bg-linear-to-b from-[#101B35] to-[#16224a] overflow-y-auto px-4 py-8 flex flex-col items-center">
       <h1 className="font-bold text-xl mb-6">TECH CITY — Host Dashboard</h1>
 
       {!roomCode ? (
@@ -120,12 +120,12 @@ export default function HostPage() {
             onChange={(e) => setNewRoomInput(e.target.value.toUpperCase())}
             placeholder="รหัสห้อง (เว้นว่างเพื่อสุ่ม)"
             maxLength={8}
-            className="w-full px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 outline-none focus:border-[#39C6D8] text-center tracking-widest"
+            className="w-full px-4 py-2.5 rounded-lg bg-white/10 border border-white/15 outline-none focus:border-cyan text-center tracking-widest"
           />
           <button
             onClick={handleCreate}
             disabled={busy}
-            className="w-full py-2.5 rounded-lg bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full py-2.5 rounded-lg bg-linear-to-r from-cyan to-blue font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
           >
             <Plus size={16} /> สร้างห้อง
           </button>
@@ -136,7 +136,7 @@ export default function HostPage() {
           <div className="glass-panel rounded-xl p-6 flex flex-col items-center gap-2">
             <p className="text-xs text-white/50">รหัสห้อง</p>
             <div className="flex items-center gap-2">
-              <p className="text-4xl font-extrabold tracking-[0.3em] text-[#F5C76B]">{roomCode}</p>
+              <p className="text-4xl font-extrabold tracking-[0.3em] text-yellow">{roomCode}</p>
               <button
                 onClick={() => navigator.clipboard?.writeText(roomCode)}
                 className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20"
@@ -155,7 +155,7 @@ export default function HostPage() {
               href={`/screen?room=${roomCode}`}
               target="_blank"
               rel="noreferrer"
-              className="mt-2 text-sm text-[#39C6D8] flex items-center gap-1 hover:underline"
+              className="mt-2 text-sm text-cyan flex items-center gap-1 hover:underline"
             >
               เปิดจอโปรเจกเตอร์ <ExternalLink size={14} />
             </a>
@@ -197,7 +197,7 @@ export default function HostPage() {
 function StatCard({ icon: Icon, label, value }: { icon: typeof Users; label: string; value: number }) {
   return (
     <div className="glass-panel rounded-xl p-4 flex flex-col items-center gap-1">
-      <Icon size={18} className="text-[#39C6D8]" />
+      <Icon size={18} className="text-cyan" />
       <span className="text-xl font-bold">{value}</span>
       <span className="text-[10px] text-white/50 text-center">{label}</span>
     </div>
