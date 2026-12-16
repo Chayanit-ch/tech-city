@@ -12,6 +12,7 @@ const MISSION_LABELS: Record<string, string> = {
   puzzle: "ปริศนาเทคโนโลยี",
   detective: "นักสืบวิกฤต",
   future: "ตัดสินใจอนาคต",
+  rush: "ทบทวนความรู้",
 };
 
 export default function HUD() {
@@ -33,9 +34,7 @@ export default function HUD() {
   const mm = Math.floor(totalMissionTimeSec / 60);
   const ss = totalMissionTimeSec % 60;
   const score = totalScore(missions);
-  const completedCount = [missions.planner, missions.puzzle, missions.detective, missions.future].filter(
-    (m) => m.completed
-  ).length;
+  const completedCount = MISSION_ORDER.filter((id) => missions[id].completed).length;
 
   const showBudget = !missions.planner.completed && (budget < STARTING_BUDGET || nearbyZoneId === "planner");
 
@@ -111,7 +110,9 @@ export default function HUD() {
             />
           );
         })}
-        <span className="text-xs text-white/60 ml-1">{completedCount}/4 ภารกิจ</span>
+        <span className="text-xs text-white/60 ml-1">
+          {completedCount}/{MISSION_ORDER.length} ภารกิจ
+        </span>
       </div>
 
       {showBudget && (

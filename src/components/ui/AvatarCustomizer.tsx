@@ -16,8 +16,13 @@ import {
 import { playSfx } from "../../utils/audio";
 import { useGameStore } from "../../store/gameStore";
 
-const RESUME_AUTOROTATE_MS = 2000;
-const AUTOROTATE_SPEED = 0.35; // rad/s
+const RETURN_TO_REST_MS = 2000;
+// The character model's front (face, glasses at z≈+0.21) points toward +Z,
+// and the preview camera sits on the +Z axis — so rotation.y=0 looks the
+// avatar dead in the eye. A fixed ~25° yaw gives the "3/4 view" look instead
+// of either a flat front-on or profile shot.
+const REST_YAW = THREE.MathUtils.degToRad(25);
+const RETURN_EASE_RATE = 4; // higher = snaps back to REST_YAW faster
 const HOP_DURATION_S = 0.45;
 const HOP_HEIGHT = 0.12;
 
@@ -32,10 +37,18 @@ function RefitOnChange({ watch }: { watch: unknown }) {
   return null;
 }
 
-/** Drag-to-rotate turntable: auto-spins, pauses while dragging, resumes 2s after release. Also plays a quick "happy hop" when hopTrigger increments. */
+/** Shortest signed angular difference from `a` to `b`, wrapped to [-π, π] so the return-to-rest ease never spins the long way around after a multi-turn drag. */
+function angleDiff(a: number, b: number): number {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** Rests at a fixed 3/4-view yaw; drag to rotate freely; eases back to the rest angle 2s after release. Also plays a quick "happy hop" when hopTrigger increments. */
 function Turntable({ children, hopTrigger }: { children: React.ReactNode; hopTrigger: number }) {
   const group = useRef<THREE.Group>(null);
-  const rotationRef = useRef(0);
+  const rotationRef = useRef(REST_YAW);
   const draggingRef = useRef(false);
   const lastDragEndRef = useRef(0);
   const hopStartRef = useRef<number | null>(null);
@@ -89,8 +102,13 @@ function Turntable({ children, hopTrigger }: { children: React.ReactNode; hopTri
 
   useFrame((_, delta) => {
     const now = performance.now();
-    if (!draggingRef.current && now - lastDragEndRef.current > RESUME_AUTOROTATE_MS) {
-      rotationRef.current += delta * AUTOROTATE_SPEED;
+    if (!draggingRef.current && now - lastDragEndRef.current > RETURN_TO_REST_MS) {
+      const diff = angleDiff(rotationRef.current, REST_YAW);
+      if (Math.abs(diff) > 0.002) {
+        rotationRef.current += diff * Math.min(1, delta * RETURN_EASE_RATE);
+      } else {
+        rotationRef.current = REST_YAW;
+      }
     }
     if (!group.current) return;
     group.current.rotation.y = rotationRef.current;

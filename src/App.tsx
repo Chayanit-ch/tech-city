@@ -10,6 +10,10 @@ import LeaderboardScreen from "./components/ui/LeaderboardScreen";
 import AdminScreen from "./components/ui/AdminScreen";
 import CodexScreen from "./components/ui/CodexScreen";
 import DebugOverlay from "./components/ui/DebugOverlay";
+import EndGameReveal from "./components/ui/EndGameReveal";
+import RoomStatusWatcher from "./components/ui/RoomStatusWatcher";
+import RoomMenu from "./components/ui/RoomMenu";
+import ToastBanner from "./components/ui/ToastBanner";
 
 const HostPage = lazy(() => import("./pages/HostPage"));
 const ScreenPage = lazy(() => import("./pages/ScreenPage"));
@@ -41,6 +45,7 @@ function App() {
   const setRoomCode = useGameStore((s) => s.setRoomCode);
   const restoreRoomSession = useGameStore((s) => s.restoreRoomSession);
   const hasRun = useGameStore((s) => s.runContent !== null);
+  const roomCode = useGameStore((s) => s.roomCode);
   const path = window.location.pathname;
   const didInit = useRef(false);
 
@@ -90,17 +95,23 @@ function App() {
     );
   }
 
+  const showRoomMenu = Boolean(roomCode) && ["lobby", "game", "result", "ended"].includes(screen);
+
   return (
     <div className="w-full h-full relative overflow-hidden select-none">
       <RoomHeartbeat />
+      <RoomStatusWatcher />
       {screen === "landing" && <LandingScreen />}
       {screen === "lobby" && <LobbyScreen />}
       {screen === "tutorial" && <TutorialScreen />}
       {(screen === "game" || screen === "result" || (screen === "leaderboard" && hasRun)) && <GameScreen />}
       {screen === "result" && <ResultScreen />}
+      {screen === "ended" && <EndGameReveal />}
       {screen === "leaderboard" && <LeaderboardScreen />}
       {screen === "admin" && <AdminScreen />}
       {screen === "codex" && <CodexScreen />}
+      {showRoomMenu && <RoomMenu />}
+      <ToastBanner />
       <DebugOverlay />
     </div>
   );

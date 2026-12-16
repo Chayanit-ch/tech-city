@@ -1,14 +1,22 @@
 import { getDb } from "./firebase";
-import type { Avatar, RoomPlayerRecord, RoomStatusId } from "../types";
+import type { Avatar, FinalRankingEntry, ItemStatsRecord, RoomPlayerRecord, RoomStatusId, RunContentIds } from "../types";
 import { DEFAULT_AVATAR } from "../data/avatarPresets";
 export { displayScore, compareByScore } from "../systems/leaderboard";
 import { compareByScore } from "../systems/leaderboard";
 
 export interface RoomStatusInfo {
   name: string;
+  code: string;
   status: RoomStatusId;
   allowLateJoin: boolean;
   startedAt: number | null;
+  endedAt: number | null;
+  finalRanking?: FinalRankingEntry[];
+  round: number;
+  /** "โหมดทดสอบ" (default, true) vs "โหมดฝึก" (false). */
+  testMode?: boolean;
+  contentIds?: RunContentIds | null;
+  reviewItemId?: string | null;
 }
 
 /** `error: true` means the realtime listener itself failed — show a
@@ -35,12 +43,25 @@ export function subscribeRoomStatus(
           status?: RoomStatusId;
           allowLateJoin?: boolean;
           startedAt?: number | null;
+          endedAt?: number | null;
+          finalRanking?: FinalRankingEntry[];
+          round?: number;
+          testMode?: boolean;
+          contentIds?: RunContentIds | null;
+          reviewItemId?: string | null;
         };
         callback({
           name: data.name ?? roomCode,
+          code: roomCode,
           status: data.status ?? "lobby",
           allowLateJoin: Boolean(data.allowLateJoin),
           startedAt: data.startedAt ?? null,
+          endedAt: data.endedAt ?? null,
+          finalRanking: data.finalRanking,
+          round: data.round ?? 0,
+          testMode: data.testMode,
+          contentIds: data.contentIds,
+          reviewItemId: data.reviewItemId,
         });
       },
       () => callback(null, true)
@@ -91,6 +112,7 @@ export function subscribeRoomPlayers(
             bestScore: Number(data.bestScore ?? 0),
             bestTimeSec: Number(data.bestTimeSec ?? 0),
             bestMissionScores: data.bestMissionScores,
+            bestDimPct: data.bestDimPct,
             runs: Number(data.runs ?? 0),
             joinedAt: Number(data.joinedAt ?? 0),
             lastSeen: Number(data.lastSeen ?? 0),
@@ -98,6 +120,49 @@ export function subscribeRoomPlayers(
         });
         players.sort((a, b) => a.joinedAt - b.joinedAt);
         callback(players);
+      },
+      () => callback([], true)
+    );
+  });
+  return () => {
+    cancelled = true;
+    unsub?.();
+  };
+}
+
+export interface ItemStatsEntry extends ItemStatsRecord {
+  itemId: string;
+}
+
+/** Per-question stats for the host's "สรุป" tab — one doc per gradable item, written by /api/progress. */
+export function subscribeItemStats(
+  roomCode: string,
+  callback: (stats: ItemStatsEntry[], error?: boolean) => void
+): () => void {
+  let unsub: (() => void) | null = null;
+  let cancelled = false;
+  getDb().then(async (db) => {
+    if (cancelled) return;
+    if (!db) {
+      callback([], true);
+      return;
+    }
+    const { collection, onSnapshot } = await import("firebase/firestore");
+    unsub = onSnapshot(
+      collection(db, "rooms", roomCode, "itemStats"),
+      (snap) => {
+        const stats: ItemStatsEntry[] = snap.docs.map((d) => {
+          const data = d.data() as Partial<ItemStatsRecord>;
+          return {
+            itemId: d.id,
+            shown: Number(data.shown ?? 0),
+            correct: Number(data.correct ?? 0),
+            optionCounts: data.optionCounts ?? {},
+            reportRef: data.reportRef ?? "",
+            dim: data.dim ?? "career",
+          };
+        });
+        callback(stats);
       },
       () => callback([], true)
     );

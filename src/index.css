@@ -72,6 +72,16 @@ canvas {
   text-shadow: 0 2px 10px rgba(0,0,0,0.45);
 }
 
+@keyframes confettiFall {
+  0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(110vh) rotate(540deg); opacity: 0.9; }
+}
+.animate-confettiFall {
+  animation-name: confettiFall;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 .scrollbar-thin {
   scrollbar-width: thin;
 }

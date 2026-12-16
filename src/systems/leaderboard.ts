@@ -8,7 +8,7 @@
  */
 
 export interface ScoredPlayer {
-  state: "lobby" | "playing" | "finished";
+  state: "lobby" | "playing" | "finished" | "incomplete";
   bestScore: number;
   liveScore: number;
   bestTimeSec: number;
@@ -16,9 +16,9 @@ export interface ScoredPlayer {
 
 /**
  * The ONE score a player "has" at any moment. `bestScore` is only written
- * once a run is actually submitted, so while a player is still mid-run
- * their current liveScore has to win even if it hasn't beaten a previous
- * bestScore yet.
+ * once a run is actually submitted, so while a player is still mid-run (or
+ * the room ended before they finished — state "incomplete") their current
+ * liveScore has to win even if it hasn't beaten a previous bestScore yet.
  */
 export function displayScore(player: ScoredPlayer): number {
   return player.state === "finished" ? player.bestScore : Math.max(player.bestScore, player.liveScore);

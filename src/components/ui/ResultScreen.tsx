@@ -8,11 +8,12 @@ import { playSfx, playMusic } from "../../utils/audio";
 import { subscribeRoomStatus, subscribeRoomPlayers, rankedPlayers } from "../../services/roomService";
 import type { RoomPlayerRecord, RoomStatusId } from "../../types";
 
-const MISSION_LABELS: { key: "planner" | "puzzle" | "detective" | "future"; label: string }[] = [
+const MISSION_LABELS: { key: "planner" | "puzzle" | "detective" | "future" | "rush"; label: string }[] = [
   { key: "planner", label: "นักวางผังเมือง" },
   { key: "puzzle", label: "ปริศนาเทคโนโลยี" },
   { key: "detective", label: "นักสืบวิกฤต" },
   { key: "future", label: "ตัดสินใจอนาคต" },
+  { key: "rush", label: "ทบทวนความรู้" },
 ];
 
 export default function ResultScreen() {
@@ -41,6 +42,7 @@ export default function ResultScreen() {
   const [restarting, setRestarting] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [roomStatus, setRoomStatus] = useState<RoomStatusId | null>(null);
+  const [roomTestMode, setRoomTestMode] = useState(true);
   const [topPlayers, setTopPlayers] = useState<RoomPlayerRecord[]>([]);
 
   const isRoomMode = leaderboardMode === "cloud" && Boolean(roomCode);
@@ -64,7 +66,10 @@ export default function ResultScreen() {
 
   useEffect(() => {
     if (!isRoomMode || !roomCode) return;
-    const unsub1 = subscribeRoomStatus(roomCode, (status) => setRoomStatus(status?.status ?? null));
+    const unsub1 = subscribeRoomStatus(roomCode, (status) => {
+      setRoomStatus(status?.status ?? null);
+      setRoomTestMode(status?.testMode !== false);
+    });
     const unsub2 = subscribeRoomPlayers(roomCode, (players) => setTopPlayers(rankedPlayers(players).slice(0, 5)));
     return () => {
       unsub1();
@@ -90,7 +95,8 @@ export default function ResultScreen() {
     setRetrying(false);
   };
 
-  const canReplayInRoom = isRoomMode && roomStatus === "playing";
+  const canReplayInRoom = isRoomMode && roomStatus === "playing" && !roomTestMode;
+  const waitingTestModeResult = isRoomMode && roomStatus === "playing" && roomTestMode;
   const roomEnded = isRoomMode && (roomStatus === "ended" || roomStatus === "closed");
 
   return (
@@ -257,14 +263,24 @@ export default function ResultScreen() {
             <Clock size={16} /> รอผลประกาศบนจอ
           </div>
         )}
+        {waitingTestModeResult && (
+          <div className="flex-1 py-3 rounded-xl bg-white/5 flex items-center justify-center gap-2 text-sm text-white/60">
+            <Clock size={16} /> ส่งคำตอบแล้ว รอประกาศผล
+          </div>
+        )}
         <button
           onClick={() => {
             playSfx("click", muted);
-            setScreen("landing");
+            // Reached from the post-game results hub too — if the room has
+            // already ended, go back there instead of stranding the player
+            // on landing (RoomStatusWatcher won't re-fire once roomEndedSeen
+            // is true).
+            const s = useGameStore.getState();
+            setScreen(s.roomCode && s.roomEndedSeen ? "ended" : "landing");
           }}
           className="flex-1 py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
         >
-          <Home size={16} /> กลับหน้าหลัก
+          <Home size={16} /> {roomEnded ? "กลับไปหน้าผลคะแนน" : "กลับหน้าหลัก"}
         </button>
       </div>
     </div>

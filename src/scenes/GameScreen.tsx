@@ -10,13 +10,16 @@ import CityPlanner from "../missions/CityPlanner";
 import TechPuzzle from "../missions/TechPuzzle";
 import CrisisDetective from "../missions/CrisisDetective";
 import FutureDecision from "../missions/FutureDecision";
+import KnowledgeRush from "../missions/KnowledgeRush";
 import { resumeAudio, playMusic } from "../utils/audio";
+import { MISSION_ORDER } from "../types";
 
 const MISSION_COMPONENTS: Record<string, React.ComponentType> = {
   planner: CityPlanner,
   puzzle: TechPuzzle,
   detective: CrisisDetective,
   future: FutureDecision,
+  rush: KnowledgeRush,
 };
 
 export default function GameScreen() {
@@ -30,6 +33,8 @@ export default function GameScreen() {
   const finalScore = useGameStore((s) => s.finalScore);
   const finaleActive = useGameStore((s) => s.finaleActive);
   const setFinaleActive = useGameStore((s) => s.setFinaleActive);
+  const submitting = useGameStore((s) => s.submitting);
+  const leaderboardMode = useGameStore((s) => s.leaderboardMode);
   const setScreen = useGameStore((s) => s.setScreen);
   const musicMuted = useGameStore((s) => s.musicMuted);
   const lowPerfMode = useGameStore((s) => s.lowPerfMode);
@@ -56,8 +61,7 @@ export default function GameScreen() {
   }, [activeMission, paused]);
 
   useEffect(() => {
-    const allDone =
-      missions.planner.completed && missions.puzzle.completed && missions.detective.completed && missions.future.completed;
+    const allDone = MISSION_ORDER.every((id) => missions[id].completed);
     if (allDone && !finaleTriggered.current && finalScore === null) {
       finaleTriggered.current = true;
       endRun();
@@ -112,7 +116,9 @@ export default function GameScreen() {
         <div className="absolute inset-0 z-40 flex items-end justify-center pb-16 pointer-events-none">
           <div className="glass-panel rounded-2xl px-6 py-4 text-center animate-fadeIn">
             <p className="text-lg font-bold text-[#F5C76B]">ภารกิจสำเร็จครบทั้งหมด!</p>
-            <p className="text-sm text-white/70 mt-1">กำลังพาคุณชมเมืองที่คุณสร้างขึ้น...</p>
+            <p className="text-sm text-white/70 mt-1">
+              {leaderboardMode === "cloud" && submitting ? "กำลังส่งคะแนน…" : "กำลังพาคุณชมเมืองที่คุณสร้างขึ้น..."}
+            </p>
           </div>
         </div>
       )}

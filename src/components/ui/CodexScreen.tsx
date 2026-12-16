@@ -116,14 +116,25 @@ export default function CodexScreen() {
     return CATEGORIES.map((meta) => groups.get(meta.label)).filter((g): g is NonNullable<typeof g> => Boolean(g));
   }, []);
 
+  // Reached from the post-game results hub as well as the plain landing
+  // page — going "back" must return to wherever we actually came from, or a
+  // player opening this from their results hub gets stranded on landing
+  // (RoomStatusWatcher won't re-fire setScreen("ended") since roomEndedSeen
+  // is already true by that point).
+  const goBack = () => {
+    playSfx("click", muted);
+    const s = useGameStore.getState();
+    if (s.roomCode && s.roomEndedSeen) setScreen("ended");
+    else if (s.finalScore !== null) setScreen("result");
+    else if (s.nickname && s.runContent) setScreen("game");
+    else setScreen("landing");
+  };
+
   return (
     <div className="w-full h-full bg-gradient-to-b from-[#101B35] to-[#16224a] flex flex-col items-center px-4 py-6 overflow-y-auto">
       <div className="w-full max-w-4xl flex items-center gap-3 mb-2">
         <button
-          onClick={() => {
-            playSfx("click", muted);
-            setScreen("landing");
-          }}
+          onClick={goBack}
           className="w-10 h-10 rounded-full glass-panel flex items-center justify-center hover:bg-white/10 shrink-0"
         >
           <ArrowLeft size={18} />

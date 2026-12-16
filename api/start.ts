@@ -24,13 +24,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const roomRef = db.collection("rooms").doc(code);
   const roomSnap = await roomRef.get();
   if (!roomSnap.exists) return res.status(404).json({ error: "ไม่พบห้องนี้" });
-  const room = roomSnap.data() as { status?: string; allowLateJoin?: boolean };
+  const room = roomSnap.data() as { status?: string; allowLateJoin?: boolean; testMode?: boolean; testSeed?: number | null };
   if (room.status !== "playing" && !(room.status === "lobby" && room.allowLateJoin)) {
     return res.status(403).json({ error: "ยังไม่ถึงเวลาเริ่มเกม" });
   }
 
   const playerRef = roomRef.collection("players").doc(playerId);
-  const seed = randomSeed();
+
+  // Test mode: the player's own completed run this round is final — "เล่น
+  // อีกครั้ง" is disabled, so a second /api/start for an already-finished
+  // player must be rejected instead of silently handing them a fresh
+  // session (which would let them replay and the client's "ส่งคำตอบแล้ว รอ
+  // ประกาศผล" state would never have been shown). state only becomes
+  // "finished" during an active round and resets at reopenLobby, so this
+  // check doesn't need its own round-number bookkeeping.
+  if (room.testMode !== false) {
+    const playerSnap = await playerRef.get();
+    const playerState = (playerSnap.data() as { state?: string } | undefined)?.state;
+    if (playerState === "finished") {
+      return res.status(409).json({ error: "ส่งคำตอบแล้ว รอประกาศผล" });
+    }
+  }
+
+  // Test mode: every player gets the SAME seed (set once by admin.startGame)
+  // so pickRun(seed) resolves to identical content for the whole room.
+  const seed = room.testMode !== false && typeof room.testSeed === "number" ? room.testSeed : randomSeed();
 
   const sessionRef = roomRef.collection("sessions").doc();
   await sessionRef.set({

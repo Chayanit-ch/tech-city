@@ -9,6 +9,10 @@ export const MISSION_SPOTS = {
   techPuzzle: { pos: [17.2, 0, 8] as [number, number, number], label: 'ศูนย์นวัตกรรมเทคโนโลยี', mission: 2 },
   crisisDetective: { pos: [-17.2, 0, 8] as [number, number, number], label: 'ศูนย์ข่าวกรองเมือง', mission: 3 },
   futureDecision: { pos: [-8, 0, 17.2] as [number, number, number], label: 'ศูนย์วางแผนอนาคต', mission: 4 },
+  // Last stop before results — right beside the central plaza fountain
+  // (the roundabout at the map's origin), on the same walkable road axis as
+  // the player's own spawn point.
+  knowledgeRush: { pos: [0, 0, -6] as [number, number, number], label: 'ลานน้ำพุกลางเมือง', mission: 5 },
 }
 
 /** Where the Mission-1 buildings stand (for camera fly-to after building). */

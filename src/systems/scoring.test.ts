@@ -54,14 +54,14 @@ describe("scorePlanner", () => {
 });
 
 describe("scorePuzzle", () => {
-  it("awards 20 for a first-try correct match and 10 for a later one", () => {
+  it("awards 16 for a first-try correct match and 8 for a later one", () => {
     const score = scorePuzzle({
       matches: {
         ai: { applicationId: "ai-xray", attempts: 1, correct: true },
         iot: { applicationId: "iot-pm25", attempts: 3, correct: true },
       },
     });
-    expect(score).toBe(30);
+    expect(score).toBe(24);
   });
 
   it("ignores incorrect matches", () => {
@@ -96,14 +96,28 @@ describe("scoreDetective", () => {
     expect(scoreDetective(crisisCase, { irrelevantClueId: null, causeId: null, solutionId: null })).toBe(0);
   });
 
-  it("gives 0 credit for the harmful solution choice", () => {
-    const harmful = crisisCase.solutions.find((s) => s.quality === "harmful")!;
-    const score = scoreDetective(crisisCase, {
+  it("gives 0 credit for a harmful solution choice (on a case that still has one)", () => {
+    const harmfulCase = CRISIS_CASES.find((c) => c.solutions.some((s) => s.quality === "harmful"))!;
+    const harmful = harmfulCase.solutions.find((s) => s.quality === "harmful")!;
+    const score = scoreDetective(harmfulCase, {
       irrelevantClueId: null,
       causeId: null,
       solutionId: harmful.id,
     });
     expect(score).toBe(0);
+  });
+
+  it("awards exactly 40% credit for a partial solution — the case's two plausible-but-incomplete distractors", () => {
+    const bestSolution = crisisCase.solutions.find((s) => s.quality === "best")!;
+    const partialSolutions = crisisCase.solutions.filter((s) => s.quality === "partial");
+    expect(partialSolutions.length).toBeGreaterThanOrEqual(1);
+    for (const partial of partialSolutions) {
+      const partialScore = scoreDetective(crisisCase, { irrelevantClueId: null, causeId: null, solutionId: partial.id });
+      const bestScore = scoreDetective(crisisCase, { irrelevantClueId: null, causeId: null, solutionId: bestSolution.id });
+      expect(partialScore).toBeGreaterThan(0);
+      expect(partialScore).toBeLessThan(bestScore);
+      expect(partialScore / bestScore).toBeCloseTo(0.4, 1);
+    }
   });
 });
 
@@ -122,9 +136,23 @@ describe("scoreFuture", () => {
     expect(score).toBeLessThanOrEqual(MISSION_MAX.future);
   });
 
-  it("returns 0 for the harmful plan with no safeguards", () => {
-    const harmful = dilemma.plans.find((p) => p.quality === "harmful")!;
-    expect(scoreFuture(dilemma, { planId: harmful.id, safeguardIds: [] })).toBe(0);
+  it("returns 0 for a harmful plan with no safeguards (on a dilemma that still has one)", () => {
+    const harmfulDilemma = DILEMMAS.find((d) => d.plans.some((p) => p.quality === "harmful"))!;
+    const harmful = harmfulDilemma.plans.find((p) => p.quality === "harmful")!;
+    expect(scoreFuture(harmfulDilemma, { planId: harmful.id, safeguardIds: [] })).toBe(0);
+  });
+
+  it("awards exactly 40% credit for a partial plan — the dilemma's two plausible-but-incomplete distractors", () => {
+    const bestPlan = dilemma.plans.find((p) => p.quality === "best")!;
+    const partialPlans = dilemma.plans.filter((p) => p.quality === "partial");
+    expect(partialPlans.length).toBeGreaterThanOrEqual(1);
+    for (const partial of partialPlans) {
+      const partialScore = scoreFuture(dilemma, { planId: partial.id, safeguardIds: [] });
+      const bestScore = scoreFuture(dilemma, { planId: bestPlan.id, safeguardIds: [] });
+      expect(partialScore).toBeGreaterThan(0);
+      expect(partialScore).toBeLessThan(bestScore);
+      expect(partialScore / bestScore).toBeCloseTo(0.4, 1);
+    }
   });
 });
 
@@ -134,6 +162,7 @@ describe("totalScore", () => {
     puzzle: { completed: true, score: 0, answer: { matches: {} }, timeSec: 0 },
     detective: { completed: true, score: 0, answer: { irrelevantClueId: null, causeId: null, solutionId: null }, timeSec: 0 },
     future: { completed: true, score: 0, answer: { planId: null, safeguardIds: [] }, timeSec: 0 },
+    rush: { completed: true, score: 0, answer: { tf: {}, sortBins: {}, posnegBins: {}, oddChoice: {} }, timeSec: 0 },
   };
 
   it("sums mission scores and never exceeds 500", () => {
@@ -141,6 +170,7 @@ describe("totalScore", () => {
       planner: { ...empty.planner, score: MISSION_MAX.planner },
       puzzle: { ...empty.puzzle, score: MISSION_MAX.puzzle },
       detective: { ...empty.detective, score: MISSION_MAX.detective },
+      rush: { ...empty.rush, score: MISSION_MAX.rush },
       future: { ...empty.future, score: MISSION_MAX.future },
     };
     expect(totalScore(maxed)).toBe(TOTAL_MAX);

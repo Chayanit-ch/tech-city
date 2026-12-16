@@ -131,6 +131,6 @@ describe("answer schema + client/server scoring contract", () => {
   });
 
   it("every mission id has a schema", () => {
-    expect(Object.keys(ANSWER_SCHEMAS).sort()).toEqual(["detective", "future", "planner", "puzzle"]);
+    expect(Object.keys(ANSWER_SCHEMAS).sort()).toEqual(["detective", "future", "planner", "puzzle", "rush"]);
   });
 });

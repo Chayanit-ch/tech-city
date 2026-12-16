@@ -8,6 +8,7 @@ const SPOT_TO_MISSION: Record<SpotKey, MissionId> = {
   techPuzzle: "puzzle",
   crisisDetective: "detective",
   futureDecision: "future",
+  knowledgeRush: "rush",
 };
 
 export interface MissionZoneDef {
@@ -21,6 +22,7 @@ export const MISSION_COLORS: Record<MissionId, string> = {
   puzzle: "#8875E8",
   detective: "#F5C76B",
   future: "#91D9C1",
+  rush: "#F08080",
 };
 
 export const ZONES: MissionZoneDef[] = (Object.keys(MISSION_SPOTS) as SpotKey[]).map((key) => ({

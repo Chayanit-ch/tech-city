@@ -35,13 +35,23 @@ export function pickOne<T extends { id: string }>(
   return source[Math.min(idx, source.length - 1)];
 }
 
-function shuffle<T>(rng: () => number, items: readonly T[]): T[] {
+export function shuffle<T>(rng: () => number, items: readonly T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+
+/**
+ * Reorders `items` deterministically from `sessionId` (+ an optional `salt`
+ * to get a different order per list from the same session) — every player
+ * sees the same items in a different order, so test mode can't be solved by
+ * copying a neighbour's screen, while the underlying content stays identical.
+ */
+export function shuffleForPlayer<T>(items: readonly T[], sessionId: string, salt = ""): T[] {
+  return shuffle(mulberry32(hashStringToSeed(sessionId + "::" + salt)), items);
 }
 
 /** Pick `count` distinct items from `pool`, preferring ids not in `excludeIds`. */

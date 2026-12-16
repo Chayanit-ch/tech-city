@@ -3,6 +3,7 @@ import { Landmark, CheckCircle2, AlertTriangle, XCircle, ShieldCheck } from "luc
 import { useGameStore } from "../store/gameStore";
 import { playSfx } from "../utils/audio";
 import { MISSION_MAX } from "../systems/scoring";
+import { shuffleForPlayer } from "../systems/rng";
 import type { MeterKey } from "../types";
 import MissionShell from "./MissionShell";
 import MissionIntro from "./MissionIntro";
@@ -37,7 +38,15 @@ export default function FutureDecision() {
   const [sceneShown, setSceneShown] = useState(completed);
   const [showResult, setShowResult] = useState(completed);
 
+  const sessionId = useGameStore((s) => s.sessionId);
   const dilemma = runContent?.dilemma;
+  const shuffleKey = sessionId ?? String(runContent?.seed ?? "solo");
+  // Shuffled per player so a neighbour's screen can't be copied in test mode.
+  const plans = useMemo(() => (dilemma ? shuffleForPlayer(dilemma.plans, shuffleKey, "future-plans") : []), [dilemma, shuffleKey]);
+  const safeguards = useMemo(
+    () => (dilemma ? shuffleForPlayer(dilemma.safeguards, shuffleKey, "future-safeguards") : []),
+    [dilemma, shuffleKey]
+  );
 
   const meters = useMemo(() => {
     const base: Record<MeterKey, number> = { career: 50, society: 50, culture: 50, risk: 30 };
@@ -139,7 +148,7 @@ export default function FutureDecision() {
 
         <p className="text-xs text-white/50 mt-1">เลือกแผนหลัก</p>
         <div className="flex flex-col gap-2">
-          {dilemma.plans.map((plan) => (
+          {plans.map((plan) => (
             <button
               key={plan.id}
               onClick={() => {
@@ -161,7 +170,7 @@ export default function FutureDecision() {
           <ShieldCheck size={14} /> เลือกมาตรการเสริม (เลือกได้หลายข้อ)
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {dilemma.safeguards.map((sg) => {
+          {safeguards.map((sg) => {
             const selected = answer.safeguardIds.includes(sg.id);
             return (
               <button

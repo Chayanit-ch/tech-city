@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Crown, Medal, Info } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
-import { subscribeRoomPlayers, rankedPlayers } from "../../services/roomService";
+import { subscribeRoomPlayers, rankedPlayers, displayScore } from "../../services/roomService";
 import { getLocalLeaderboard } from "../../services/storageService";
 import { isFirebaseConfigured } from "../../services/firebase";
 import type { LeaderboardEntry } from "../../types";
@@ -32,7 +32,7 @@ export default function LeaderboardScreen() {
         rankedPlayers(players).map((p) => ({
           id: p.id,
           nickname: p.nickname,
-          score: p.bestScore,
+          score: displayScore(p),
           timeSeconds: p.bestTimeSec,
           createdAt: 0,
           runs: p.runs,
@@ -46,7 +46,8 @@ export default function LeaderboardScreen() {
   const goBack = () => {
     playSfx("click", muted);
     const s = useGameStore.getState();
-    if (s.finalScore !== null) setScreen("result");
+    if (s.roomCode && s.roomEndedSeen) setScreen("ended");
+    else if (s.finalScore !== null) setScreen("result");
     else if (s.nickname && s.runContent) setScreen("game");
     else setScreen("landing");
   };

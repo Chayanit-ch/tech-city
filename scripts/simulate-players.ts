@@ -12,17 +12,26 @@
  * in on /screen first). Pass --pin=<ADMIN_PIN> to also auto-start the room
  * once everyone has joined, for a fully unattended run.
  *
+ * Pass --end-after=<seconds> (requires --pin) to have the script call
+ * admin.endGame that many seconds after the room starts — players then all
+ * play CONCURRENTLY (not one at a time) so some are realistically still
+ * mid-mission when the game ends, exercising admin.endGame's "incomplete"
+ * finalization path instead of everyone always finishing cleanly first.
+ *
  * Requires a room that already exists (create one first via /host).
  */
 import { pickRun } from "../src/systems/pickRun";
 import { randomAvatar } from "../src/data/avatarPresets";
-import type { BuildingType, DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RunContent } from "../src/types";
+import { TF_ITEMS, SORT_CARDS, POSNEG_CARDS, ODD_ITEMS } from "../src/data/knowledgeRush";
+import { MISSION_ORDER } from "../src/types";
+import type { BuildingType, DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RunContent, RushAnswer } from "../src/types";
 
 interface Args {
   url: string;
   room: string;
   count: number;
   pin?: string;
+  endAfterSec?: number;
 }
 
 function parseArgs(): Args {
@@ -39,7 +48,12 @@ function parseArgs(): Args {
     console.error("Missing --room=XXXX (create a room first via /host)");
     process.exit(1);
   }
-  return { url: url.replace(/\/$/, ""), room, count, pin: args.pin };
+  const endAfterSec = args["end-after"] !== undefined ? Number(args["end-after"]) : undefined;
+  if (endAfterSec !== undefined && !args.pin) {
+    console.error("--end-after requires --pin=<ADMIN_PIN> (admin.endGame needs the PIN)");
+    process.exit(1);
+  }
+  return { url: url.replace(/\/$/, ""), room, count, pin: args.pin, endAfterSec };
 }
 
 const SKILL_TIERS = ["ace", "average", "weak"] as const;
@@ -99,6 +113,33 @@ function simulateFuture(run: RunContent, tier: SkillTier): FutureAnswer {
   return { planId: plan.id, safeguardIds };
 }
 
+function simulateRush(run: RunContent, tier: SkillTier): RushAnswer {
+  const correctRate = tier === "ace" ? 1 : tier === "average" ? 0.6 : 0.2;
+  const coin = () => Math.random() < correctRate;
+
+  const tf: RushAnswer["tf"] = {};
+  for (const id of run.rush.tfIds) {
+    const item = TF_ITEMS.find((i) => i.id === id)!;
+    tf[id] = coin() ? item.answer : !item.answer;
+  }
+  const sortBins: RushAnswer["sortBins"] = {};
+  for (const id of run.rush.sortCardIds) {
+    const card = SORT_CARDS.find((c) => c.id === id)!;
+    sortBins[id] = coin() ? card.bin : "career";
+  }
+  const posnegBins: RushAnswer["posnegBins"] = {};
+  for (const id of run.rush.posnegCardIds) {
+    const card = POSNEG_CARDS.find((c) => c.id === id)!;
+    posnegBins[id] = coin() ? card.bin : "pos";
+  }
+  const oddChoice: RushAnswer["oddChoice"] = {};
+  for (const id of run.rush.oddIds) {
+    const item = ODD_ITEMS.find((i) => i.id === id)!;
+    oddChoice[id] = coin() ? item.oddIndex : (item.oddIndex + 1) % item.options.length;
+  }
+  return { tf, sortBins, posnegBins, oddChoice };
+}
+
 async function postJson<T>(baseUrl: string, path: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   try {
     const res = await fetch(`${baseUrl}${path}`, {
@@ -135,9 +176,10 @@ async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickna
   const startRes = await postJson<{ sessionId: string; seed: number }>(baseUrl, "/api/start", { roomCode, playerId, token });
   if (!startRes.ok) {
     console.warn(`[${nickname}] start failed: ${startRes.error}`);
-    return;
+    return undefined;
   }
   const { sessionId, seed } = startRes.data;
+  console.log(`[${nickname}] /api/start seed=${seed}`);
   const run = pickRun(seed);
 
   const missionAnswers: Record<MissionId, unknown> = {
@@ -145,12 +187,13 @@ async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickna
     puzzle: simulatePuzzle(run, tier),
     detective: simulateDetective(run, tier),
     future: simulateFuture(run, tier),
+    rush: simulateRush(run, tier),
   };
 
   // Report missions one at a time with a short pause between, so the
   // projector's live per-mission progress dots visibly fill in over time
   // instead of jumping straight to "done" — mirrors a real playthrough.
-  for (const missionId of ["planner", "puzzle", "detective", "future"] as MissionId[]) {
+  for (const missionId of MISSION_ORDER) {
     await new Promise((r) => setTimeout(r, 400 + Math.random() * 600));
     const progRes = await postJson(baseUrl, "/api/progress", {
       roomCode,
@@ -178,9 +221,10 @@ async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickna
   });
   if (!submitRes.ok) {
     console.warn(`[${nickname}] submit failed: ${submitRes.error}`);
-    return;
+    return { seed };
   }
   console.log(`[${nickname}] (${tier}) score=${submitRes.data.totalScore} rank=${submitRes.data.rank}`);
+  return { seed };
 }
 
 async function waitForRoomPlaying(baseUrl: string, roomCode: string) {
@@ -197,7 +241,7 @@ async function waitForRoomPlaying(baseUrl: string, roomCode: string) {
 }
 
 async function main() {
-  const { url, room, count, pin } = parseArgs();
+  const { url, room, count, pin, endAfterSec } = parseArgs();
   console.log(`Simulating ${count} players joining room ${room} against ${url}...`);
 
   const joined: NonNullable<Awaited<ReturnType<typeof joinOnePlayer>>>[] = [];
@@ -220,11 +264,37 @@ async function main() {
     await waitForRoomPlaying(url, room);
   }
 
-  console.log("Room is playing — simulating missions...");
-  for (const player of joined) {
-    // eslint-disable-next-line no-await-in-loop
-    await playOnePlayer(url, room, player);
+  const results: (Awaited<ReturnType<typeof playOnePlayer>> | void)[] = [];
+  if (endAfterSec !== undefined && pin) {
+    console.log(`Room will be ended via admin.endGame in ${endAfterSec}s — players run concurrently so some are caught mid-mission.`);
+    setTimeout(() => {
+      void postJson(url, "/api/admin", { pin, action: "endGame", roomCode: room }).then((res) => {
+        if (!res.ok) console.error(`endGame failed: ${res.error}`);
+        else console.log("admin.endGame called — remaining in-flight requests will race it, same as a real classroom.");
+      });
+    }, endAfterSec * 1000);
+
+    console.log("Room is playing — simulating missions CONCURRENTLY...");
+    results.push(...(await Promise.all(joined.map((player) => playOnePlayer(url, room, player)))));
+  } else {
+    console.log("Room is playing — simulating missions...");
+    for (const player of joined) {
+      // eslint-disable-next-line no-await-in-loop
+      results.push(await playOnePlayer(url, room, player));
+    }
   }
+
+  // Test mode verification: every bot's /api/start should have resolved to
+  // the SAME seed (set once by admin.startGame), proving they all played
+  // identical content — pickRun(seed) is already proven deterministic
+  // elsewhere, so same seed ⟹ same contentIds.
+  const seeds = results.filter((r): r is { seed: number } => Boolean(r)).map((r) => r.seed);
+  const distinctSeeds = new Set(seeds);
+  console.log(
+    distinctSeeds.size <= 1
+      ? `Test mode check: all ${seeds.length} bots got the same seed (${[...distinctSeeds][0]}) — identical contentIds confirmed.`
+      : `Practice mode (or mixed): ${distinctSeeds.size} distinct seeds across ${seeds.length} bots.`
+  );
 
   console.log("Done. Open /screen?room=" + room + " to see the final leaderboard.");
 }

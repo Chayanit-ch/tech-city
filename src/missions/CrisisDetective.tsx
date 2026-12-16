@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { FileSearch, CheckCircle2, AlertTriangle, XCircle, Search } from "lucide-react";
 import { useGameStore } from "../store/gameStore";
 import { playSfx } from "../utils/audio";
 import { MISSION_MAX } from "../systems/scoring";
+import { shuffleForPlayer } from "../systems/rng";
 import MissionShell from "./MissionShell";
 import MissionIntro from "./MissionIntro";
 
@@ -11,6 +12,7 @@ export default function CrisisDetective() {
   const completed = useGameStore((s) => s.missions.detective.completed);
   const score = useGameStore((s) => s.missions.detective.score);
   const answer = useGameStore((s) => s.missions.detective.answer);
+  const sessionId = useGameStore((s) => s.sessionId);
   const setDetectiveIrrelevant = useGameStore((s) => s.setDetectiveIrrelevant);
   const setDetectiveCause = useGameStore((s) => s.setDetectiveCause);
   const setDetectiveSolution = useGameStore((s) => s.setDetectiveSolution);
@@ -25,6 +27,16 @@ export default function CrisisDetective() {
   const [introDone, setIntroDone] = useState(completed);
 
   const crisisCase = runContent?.crisisCase;
+  const shuffleKey = sessionId ?? String(runContent?.seed ?? "solo");
+  // Shuffled per player (deterministically from sessionId) so a neighbour's
+  // screen can't be copied card-for-card in test mode — scoring matches by
+  // id, so display order never affects correctness.
+  const clues = useMemo(() => (crisisCase ? shuffleForPlayer(crisisCase.clues, shuffleKey, "detective-clues") : []), [crisisCase, shuffleKey]);
+  const causes = useMemo(() => (crisisCase ? shuffleForPlayer(crisisCase.causes, shuffleKey, "detective-causes") : []), [crisisCase, shuffleKey]);
+  const solutions = useMemo(
+    () => (crisisCase ? shuffleForPlayer(crisisCase.solutions, shuffleKey, "detective-solutions") : []),
+    [crisisCase, shuffleKey]
+  );
   if (!crisisCase) return null;
 
   const allInspected = inspected.size >= 3;
@@ -96,7 +108,7 @@ export default function CrisisDetective() {
             <FileSearch size={14} /> แตะเพื่อตรวจสอบหลักฐาน แล้วแตะหลักฐานที่ "ไม่เกี่ยวข้อง" อีกครั้งเพื่อทำเครื่องหมาย
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {crisisCase.clues.map((clue) => {
+            {clues.map((clue) => {
               const open = inspected.has(clue.id);
               const marked = answer.irrelevantClueId === clue.id;
               return (
@@ -134,7 +146,7 @@ export default function CrisisDetective() {
         <div className={allInspected ? "" : "opacity-40 pointer-events-none"}>
           <p className="text-xs text-white/50 mb-2">สาเหตุที่แท้จริงของปัญหาคืออะไร?</p>
           <div className="flex flex-col gap-2 mb-4">
-            {crisisCase.causes.map((cause) => (
+            {causes.map((cause) => (
               <button
                 key={cause.id}
                 onClick={() => {
@@ -154,7 +166,7 @@ export default function CrisisDetective() {
 
           <p className="text-xs text-white/50 mb-2">เลือกแนวทางพัฒนาที่เหมาะสมที่สุด</p>
           <div className="flex flex-col gap-2">
-            {crisisCase.solutions.map((opt) => (
+            {solutions.map((opt) => (
               <button
                 key={opt.id}
                 onClick={() => {

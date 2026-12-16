@@ -7,7 +7,9 @@ import type { KnowledgeCard } from "../types";
  * for cards that unlock just by completing that mission at all.
  */
 export const KNOWLEDGE_CARDS: KnowledgeCard[] = [
-  // 7 technology types — 2.1.2
+  // 6 digital technology types per the report (2.1.2) — VR and AR count as
+  // ONE type there, but each still gets its own card since the report
+  // describes both separately.
   { id: "k-ai", title: "AI (ปัญญาประดิษฐ์)", fact: "ระบบที่เรียนรู้จากข้อมูลและตัดสินใจแทนมนุษย์ได้ในหลายงาน เช่น วิเคราะห์ภาพ ตอบคำถาม", reportRef: "2.1.2", tag: "ai" },
   { id: "k-bigdata", title: "Big Data", fact: "การจัดเก็บและวิเคราะห์ข้อมูลปริมาณมหาศาลเพื่อค้นหาแนวโน้มที่มนุษย์มองไม่เห็นด้วยตาเปล่า", reportRef: "2.1.2", tag: "bigdata" },
   { id: "k-iot", title: "IoT (Internet of Things)", fact: "อุปกรณ์ต่าง ๆ เชื่อมต่อกันผ่านอินเทอร์เน็ตและส่งข้อมูลหากันแบบเรียลไทม์", reportRef: "2.1.2", tag: "iot" },

@@ -4,17 +4,20 @@ import { verifyPlayerToken } from "./_lib/tokenAuth.js";
 import { validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
 import { validateAnswer } from "../src/systems/answerSchemas.js";
 import { pickRun } from "../src/systems/pickRun.js";
-import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle } from "../src/systems/scoring.js";
-import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer } from "../src/types/index.js";
+import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle, scoreRush } from "../src/systems/scoring.js";
+import { computeItemHits } from "../src/systems/itemStats.js";
+import { MISSION_ORDER } from "../src/types/index.js";
+import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RushAnswer } from "../src/types/index.js";
 
 function scoreMission(missionId: MissionId, run: ReturnType<typeof pickRun>, answer: unknown): number {
   if (missionId === "planner") return scorePlanner(run.cityBrief, answer as PlannerAnswer);
   if (missionId === "puzzle") return scorePuzzle(answer as PuzzleAnswer);
   if (missionId === "detective") return scoreDetective(run.crisisCase, answer as DetectiveAnswer);
+  if (missionId === "rush") return scoreRush(run.rush, answer as RushAnswer);
   return scoreFuture(run.dilemma, answer as FutureAnswer);
 }
 
-const VALID_MISSIONS: MissionId[] = ["planner", "puzzle", "detective", "future"];
+const VALID_MISSIONS: MissionId[] = MISSION_ORDER;
 
 class HandledError extends Error {
   status: number;
@@ -69,7 +72,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // concurrent /api/progress calls for the same session (e.g. a retried
     // request after a flaky connection) can never produce a liveScore that
     // reflects only one of the two writes.
+    const itemStatsCol = roomRef.collection("itemStats");
+
     const result = await db.runTransaction(async (tx) => {
+      // Firestore transactions require every read to happen before any
+      // write — so the itemStats refs/snaps (which depend on `run`, which
+      // depends on `session`) must all be read here, before the session/
+      // player/itemStats writes later in this callback.
       const sessionSnap = await tx.get(sessionRef);
       if (!sessionSnap.exists) throw new HandledError(404, "ไม่พบเซสชันนี้");
       const session = sessionSnap.data() as {
@@ -81,6 +90,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       };
       if (session.playerId !== playerId) throw new HandledError(403, "เซสชันไม่ตรงกับผู้เล่น");
       if (session.submitted) throw new HandledError(409, "ส่งคะแนนไปแล้ว");
+
+      const playerSnap = await tx.get(playerRef);
+      const player = playerSnap.data() as { statsSessionId?: string | null } | undefined;
 
       // Deterministic from the seed alone — no exclude list, so this always
       // reproduces exactly the run the client displayed (see gameStore.ts's
@@ -94,13 +106,47 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // map — never incremented — so a duplicate or retried call can't
       // double-count. Missions may be completed in any order since each
       // entry is independently keyed by its own missionId.
+      const alreadyRecordedThisMission = session.missionScores?.[missionId] !== undefined;
       const missionAnswers = { ...(session.missionAnswers ?? {}), [missionId]: validation.data };
       const missionScores = { ...(session.missionScores ?? {}), [missionId]: score };
       const missionsDone = Object.keys(missionScores).length;
       const liveScore = Object.values(missionScores).reduce((a, b) => a + b, 0);
 
+      // itemStats only ever reflects the player's RANKED run this round —
+      // the first session they start (test mode has no other session to
+      // worry about, since replay is blocked there; practice mode allows
+      // replays, but a later replay session must not pollute the stats a
+      // teacher reviews). statsSessionId is reset to null by
+      // admin.reopenLobby for every new round.
+      const isRankedSession = !player?.statsSessionId || player.statsSessionId === sessionId;
+      const shouldRecordStats = isRankedSession && !alreadyRecordedThisMission;
+
+      const hits = shouldRecordStats ? computeItemHits(missionId as MissionId, run, validation.data) : [];
+      const refs = hits.map((h) => itemStatsCol.doc(h.itemId));
+      const snaps = await Promise.all(refs.map((ref) => tx.get(ref)));
+
       tx.update(sessionRef, { missionAnswers, missionScores });
-      tx.set(playerRef, { missionsDone, liveScore, lastSeen: Date.now() }, { merge: true });
+
+      const playerUpdate: Record<string, unknown> = { missionsDone, liveScore, lastSeen: Date.now() };
+      if (!player?.statsSessionId) playerUpdate.statsSessionId = sessionId;
+      tx.set(playerRef, playerUpdate, { merge: true });
+
+      hits.forEach((hit, i) => {
+        const prev = snaps[i].data() as
+          | { shown?: number; correct?: number; optionCounts?: Record<string, number> }
+          | undefined;
+        tx.set(
+          refs[i],
+          {
+            shown: (prev?.shown ?? 0) + 1,
+            correct: (prev?.correct ?? 0) + (hit.correct ? 1 : 0),
+            optionCounts: { ...(prev?.optionCounts ?? {}), [hit.chosenOptionId]: (prev?.optionCounts?.[hit.chosenOptionId] ?? 0) + 1 },
+            reportRef: hit.reportRef,
+            dim: hit.dim,
+          },
+          { merge: true }
+        );
+      });
 
       return { score, missionsDone, liveScore };
     });

@@ -6,6 +6,7 @@ import type {
   MissionId,
   MissionState,
   RunContent,
+  RushAnswer,
   ScreenId,
 } from "../types";
 import { MISSION_ORDER } from "../types";
@@ -18,6 +19,7 @@ import {
   scoreFuture,
   scorePlanner,
   scorePuzzle,
+  scoreRush,
   totalScore,
 } from "../systems/scoring";
 import { pickRun, toRunContentIds } from "../systems/pickRun";
@@ -52,12 +54,17 @@ import {
   type PendingSubmit,
 } from "../services/storageService";
 
+function emptyRushAnswer(): RushAnswer {
+  return { tf: {}, sortBins: {}, posnegBins: {}, oddChoice: {} };
+}
+
 function emptyMissions(): MissionState {
   return {
     planner: { completed: false, score: 0, answer: { builtTypes: [] }, timeSec: 0 },
     puzzle: { completed: false, score: 0, answer: { matches: {} }, timeSec: 0 },
     detective: { completed: false, score: 0, answer: { irrelevantClueId: null, causeId: null, solutionId: null }, timeSec: 0 },
     future: { completed: false, score: 0, answer: { planId: null, safeguardIds: [] }, timeSec: 0 },
+    rush: { completed: false, score: 0, answer: emptyRushAnswer(), timeSec: 0 },
   };
 }
 
@@ -83,6 +90,13 @@ interface GameStore {
   joinRoomWithProfile: (nickname: string, avatar: Avatar) => Promise<boolean>;
   restoreRoomSession: () => void;
   leaveRoom: () => void;
+
+  /** True once this client has been routed into the end-of-game reveal for the room's current endedAt — lets other screens know to return there instead of "game". Reset when a new round starts. */
+  roomEndedSeen: boolean;
+  setRoomEndedSeen: (seen: boolean) => void;
+
+  toastMessage: string | null;
+  showToast: (message: string) => void;
 
   roomGameStarting: boolean;
   startRoomGame: () => Promise<boolean>;
@@ -143,6 +157,9 @@ interface GameStore {
   setFuturePlan: (planId: string) => void;
   toggleFutureSafeguard: (id: string) => void;
   confirmFuture: () => Promise<void>;
+
+  /** Knowledge Rush builds its answer locally (fast-paced, no need to touch the store on every swipe) and commits it all at once here, same as the other missions' confirm* actions. */
+  confirmRush: (answer: RushAnswer, timeSec: number) => Promise<void>;
 
   missionTimerStartedAt: number | null;
   startMissionTimer: () => void;
@@ -284,7 +301,18 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   leaveRoom: () => {
     setRoomSession(null);
-    set({ roomCode: null, playerId: null, playerToken: null, leaderboardMode: "local", joinError: null });
+    set({ roomCode: null, playerId: null, playerToken: null, leaderboardMode: "local", joinError: null, roomEndedSeen: false });
+  },
+
+  roomEndedSeen: false,
+  setRoomEndedSeen: (roomEndedSeen) => set({ roomEndedSeen }),
+
+  toastMessage: null,
+  showToast: (message) => {
+    set({ toastMessage: message });
+    window.setTimeout(() => {
+      if (useGameStore.getState().toastMessage === message) set({ toastMessage: null });
+    }, 3000);
   },
 
   roomGameStarting: false,
@@ -328,6 +356,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       submitError: null,
       paused: false,
       finaleActive: false,
+      roomEndedSeen: false,
     });
     return true;
   },
@@ -455,6 +484,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       submitError: null,
       paused: false,
       finaleActive: false,
+      roomEndedSeen: false,
     });
   },
 
@@ -655,6 +685,24 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
+  confirmRush: async (answer, timeSec) => {
+    const s = get();
+    if (!s.runContent) return;
+    const localScore = scoreRush(s.runContent.rush, answer);
+    set((state) => ({
+      missions: { ...state.missions, rush: { ...state.missions.rush, completed: true, score: localScore, answer, timeSec } },
+      localMissionScores: { ...state.localMissionScores, rush: localScore },
+    }));
+    if (s.leaderboardMode === "cloud") {
+      const result = await reportProgressFor("rush", answer);
+      if (result) {
+        set((state) => ({
+          missions: { ...state.missions, rush: { ...state.missions.rush, score: result.missionScore } },
+        }));
+      }
+    }
+  },
+
   missionTimerStartedAt: null,
   startMissionTimer: () => set({ missionTimerStartedAt: Date.now() }),
   pauseMissionTimer: (id) =>
@@ -669,7 +717,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   totalMissionTimeSec: () => {
     const { missions } = get();
     return Math.round(
-      missions.planner.timeSec + missions.puzzle.timeSec + missions.detective.timeSec + missions.future.timeSec
+      missions.planner.timeSec +
+        missions.puzzle.timeSec +
+        missions.detective.timeSec +
+        missions.future.timeSec +
+        missions.rush.timeSec
     );
   },
 
@@ -727,6 +779,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         puzzle: s.missions.puzzle.score,
         detective: s.missions.detective.score,
         future: s.missions.future.score,
+        rush: s.missions.rush.score,
       },
     });
     const rank = getLocalRank(saved.id);

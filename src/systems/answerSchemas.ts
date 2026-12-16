@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer } from "../types/index.js";
+import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RushAnswer } from "../types/index.js";
 
 /**
  * One source of truth for what a mission's answer payload must look like.
@@ -36,11 +36,19 @@ export const futureAnswerSchema = z.object({
   safeguardIds: z.array(z.string()),
 }) satisfies z.ZodType<FutureAnswer>;
 
+export const rushAnswerSchema = z.object({
+  tf: z.record(z.string(), z.boolean().nullable()),
+  sortBins: z.record(z.string(), z.enum(["career", "society", "culture"]).nullable()),
+  posnegBins: z.record(z.string(), z.enum(["pos", "neg"]).nullable()),
+  oddChoice: z.record(z.string(), z.number().int().nullable()),
+}) satisfies z.ZodType<RushAnswer>;
+
 export const ANSWER_SCHEMAS = {
   planner: plannerAnswerSchema,
   puzzle: puzzleAnswerSchema,
   detective: detectiveAnswerSchema,
   future: futureAnswerSchema,
+  rush: rushAnswerSchema,
 } satisfies Record<MissionId, z.ZodType>;
 
 export interface AnswerValidationError {
@@ -52,7 +60,9 @@ export interface AnswerValidationError {
 export function validateAnswer(
   missionId: MissionId,
   answer: unknown
-): { ok: true; data: PlannerAnswer | PuzzleAnswer | DetectiveAnswer | FutureAnswer } | { ok: false; error: AnswerValidationError } {
+):
+  | { ok: true; data: PlannerAnswer | PuzzleAnswer | DetectiveAnswer | FutureAnswer | RushAnswer }
+  | { ok: false; error: AnswerValidationError } {
   const schema = ANSWER_SCHEMAS[missionId];
   const result = schema.safeParse(answer);
   if (result.success) return { ok: true, data: result.data };

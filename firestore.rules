@@ -7,6 +7,7 @@ service cloud.firestore {
       match /players/{id}    { allow read: if true;  allow write: if false; }
       match /playerAuth/{id} { allow read, write: if false; }
       match /sessions/{id}   { allow read, write: if false; }
+      match /itemStats/{id}  { allow read: if true;  allow write: if false; }
     }
   }
 }

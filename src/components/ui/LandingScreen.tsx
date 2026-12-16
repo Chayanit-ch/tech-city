@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import AnimatedBackdrop from "./AnimatedBackdrop";
 import CodeBoxInput from "./CodeBoxInput";
-import AvatarSetupScreen from "./AvatarSetupScreen";
+import AvatarStudioScreen from "./AvatarStudioScreen";
 import { useGameStore } from "../../store/gameStore";
 import { playSfx, resumeAudio, playMusic, setMusicMuted } from "../../utils/audio";
 import { validateNickname } from "../../systems/validation";
@@ -43,14 +43,25 @@ export default function LandingScreen() {
   const joinError = useGameStore((s) => s.joinError);
   const unlockedTags = useGameStore((s) => s.unlockedTags);
 
+  // App's ?room= parsing writes to the store from a useEffect, which only
+  // runs after this component's own initial render — so these lazy
+  // initializers can't rely on useGameStore.getState().roomCode yet and must
+  // read the URL directly to detect a share link synchronously at mount.
+  const roomCodeFromLink = () => {
+    const v = new URLSearchParams(window.location.search).get("room");
+    return v ? v.trim().toUpperCase() : null;
+  };
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [codeInput, setCodeInput] = useState(roomCode ?? "");
+  const [codeInput, setCodeInput] = useState(() => roomCode ?? roomCodeFromLink() ?? "");
   const [roomName, setRoomName] = useState<string | null>(null);
   // A room code already set when this component first mounts means it came
   // from a ?room= share link — skip straight to the profile step for it.
-  const [codeLocked] = useState(() => Boolean(useGameStore.getState().roomCode));
-  const [mode, setMode] = useState<Mode>(() => (useGameStore.getState().roomCode ? "join-profile" : "choose"));
+  const [codeLocked] = useState(() => Boolean(useGameStore.getState().roomCode) || Boolean(roomCodeFromLink()));
+  const [mode, setMode] = useState<Mode>(() =>
+    useGameStore.getState().roomCode || roomCodeFromLink() ? "join-profile" : "choose"
+  );
 
   const codexCount = unlockedCards(unlockedTags).length;
 
@@ -255,7 +266,8 @@ export default function LandingScreen() {
         )}
 
         {mode === "join-profile" && (
-          <AvatarSetupScreen
+          <AvatarStudioScreen
+            mode="join"
             avatar={avatar}
             onAvatarChange={setAvatar}
             breadcrumb={
@@ -272,7 +284,8 @@ export default function LandingScreen() {
                   <p className="text-xs text-white/60 font-medium">เข้าร่วมห้องเรียน</p>
                   {(roomName || roomCode) && (
                     <p className="text-sm font-bold text-emerald-300">
-                      ห้อง {roomName ?? roomCode} ({roomCode})
+                      ห้อง {roomName ?? roomCode}
+                      {roomName && roomName !== roomCode ? ` (${roomCode})` : ""}
                     </p>
                   )}
                 </div>
@@ -288,7 +301,6 @@ export default function LandingScreen() {
               onEnter: handleJoin,
             }}
             error={error || joinError}
-            primaryLabel={joinBusy ? "กำลังเข้าร่วม..." : "เข้าห้องรอ"}
             primaryBusy={joinBusy}
             primaryIcon={<Play size={20} fill="white" />}
             onPrimary={handleJoin}
@@ -296,7 +308,8 @@ export default function LandingScreen() {
         )}
 
         {mode === "solo" && (
-          <AvatarSetupScreen
+          <AvatarStudioScreen
+            mode="solo"
             avatar={avatar}
             onAvatarChange={setAvatar}
             breadcrumb={
@@ -320,7 +333,6 @@ export default function LandingScreen() {
               onEnter: handleStartSolo,
             }}
             error={error}
-            primaryLabel={loading ? "กำลังเตรียมเมือง..." : "เริ่มเกม"}
             primaryBusy={loading}
             primaryIcon={<Play size={20} fill="white" />}
             onPrimary={handleStartSolo}

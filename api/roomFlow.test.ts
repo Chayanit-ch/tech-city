@@ -1,75 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { pickRun } from "../src/systems/pickRun";
-import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer } from "../src/types";
-
-// --- In-memory Firestore stand-in, just enough surface for api/progress.ts
-//     and api/submit.ts: collection/doc/get/set/update + a transaction that
-//     applies its reads/writes against the same in-memory map. ---
-
-class FakeDoc {
-  store: Map<string, Record<string, unknown>>;
-  path: string;
-  constructor(store: Map<string, Record<string, unknown>>, path: string) {
-    this.store = store;
-    this.path = path;
-  }
-  get id() {
-    return this.path.split("/").pop()!;
-  }
-  async get() {
-    const data = this.store.get(this.path);
-    return { exists: data !== undefined, data: () => data, id: this.id };
-  }
-  async set(data: Record<string, unknown>, opts?: { merge?: boolean }) {
-    const prev = opts?.merge ? (this.store.get(this.path) ?? {}) : {};
-    this.store.set(this.path, { ...prev, ...data });
-  }
-  async update(data: Record<string, unknown>) {
-    const prev = this.store.get(this.path) ?? {};
-    this.store.set(this.path, { ...prev, ...data });
-  }
-  collection(name: string) {
-    return new FakeCollection(this.store, `${this.path}/${name}`);
-  }
-}
-
-class FakeCollection {
-  store: Map<string, Record<string, unknown>>;
-  path: string;
-  constructor(store: Map<string, Record<string, unknown>>, path: string) {
-    this.store = store;
-    this.path = path;
-  }
-  doc(id?: string) {
-    return new FakeDoc(this.store, `${this.path}/${id ?? Math.random().toString(36).slice(2, 8)}`);
-  }
-  async get() {
-    const prefix = this.path + "/";
-    const docs = [...this.store.entries()]
-      .filter(([p]) => p.startsWith(prefix) && !p.slice(prefix.length).includes("/"))
-      .map(([p, data]) => ({ id: p.slice(prefix.length), data: () => data, exists: true }));
-    return { docs, size: docs.length };
-  }
-}
-
-class FakeDb {
-  store = new Map<string, Record<string, unknown>>();
-  collection(name: string) {
-    return new FakeCollection(this.store, name);
-  }
-  async runTransaction<T>(fn: (tx: FakeTx) => Promise<T>): Promise<T> {
-    return fn({
-      get: (ref: FakeDoc) => ref.get(),
-      update: (ref: FakeDoc, data: Record<string, unknown>) => void ref.update(data),
-      set: (ref: FakeDoc, data: Record<string, unknown>, opts?: { merge?: boolean }) => void ref.set(data, opts),
-    });
-  }
-}
-interface FakeTx {
-  get: (ref: FakeDoc) => ReturnType<FakeDoc["get"]>;
-  update: (ref: FakeDoc, data: Record<string, unknown>) => void;
-  set: (ref: FakeDoc, data: Record<string, unknown>, opts?: { merge?: boolean }) => void;
-}
+import { FakeDb } from "./_lib/testFirestore";
+import { TF_ITEMS, SORT_CARDS, POSNEG_CARDS, ODD_ITEMS } from "../src/data/knowledgeRush";
+import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RushAnswer } from "../src/types";
 
 const fakeDb = new FakeDb();
 
@@ -83,6 +16,7 @@ vi.mock("./_lib/tokenAuth.js", () => ({
 
 const progressHandler = (await import("./progress")).default;
 const submitHandler = (await import("./submit")).default;
+const startHandler = (await import("./start")).default;
 
 function fakeReqRes(body: unknown) {
   const req = { method: "POST", body } as unknown as Parameters<typeof progressHandler>[0];
@@ -119,7 +53,14 @@ function bestAnswersFor(seed: number) {
   const bestPlan = run.dilemma.plans.find((p) => p.quality === "best")!;
   const safeguardIds = run.dilemma.safeguards.filter((s) => s.relevant).map((s) => s.id);
   const future: FutureAnswer = { planId: bestPlan.id, safeguardIds };
-  return { planner, puzzle, detective, future };
+
+  const rush: RushAnswer = {
+    tf: Object.fromEntries(run.rush.tfIds.map((id) => [id, TF_ITEMS.find((i) => i.id === id)!.answer])),
+    sortBins: Object.fromEntries(run.rush.sortCardIds.map((id) => [id, SORT_CARDS.find((c) => c.id === id)!.bin])),
+    posnegBins: Object.fromEntries(run.rush.posnegCardIds.map((id) => [id, POSNEG_CARDS.find((c) => c.id === id)!.bin])),
+    oddChoice: Object.fromEntries(run.rush.oddIds.map((id) => [id, ODD_ITEMS.find((i) => i.id === id)!.oddIndex])),
+  };
+  return { planner, puzzle, detective, future, rush };
 }
 
 async function seedSession(sessionId: string, playerId: string, seed = SEED) {
@@ -252,5 +193,128 @@ describe("api/progress + api/submit integration (mocked Firestore)", () => {
     const { status, json } = await callProgress(playerId, sessionId, "planner", answers.planner);
     expect(status).toBe(409);
     expect(json.error).toBeTruthy();
+  });
+
+  it("accepts a submit whose session started before the room ended, even though the room has since ended", async () => {
+    const playerId = "p6";
+    const sessionId = "s6";
+    await seedSession(sessionId, playerId);
+    const answers = bestAnswersFor(SEED);
+    for (const missionId of ["planner", "puzzle", "detective", "future"] as MissionId[]) {
+      await callProgress(playerId, sessionId, missionId, answers[missionId]);
+    }
+
+    // The host ends the room while this player's submit hasn't happened yet
+    // (e.g. a slow connection) — their session started well before endedAt.
+    fakeDb.store.set(`rooms/${ROOM_CODE}`, { status: "ended", endedAt: Date.now() });
+
+    const { status, json } = await callSubmit(playerId, sessionId);
+    expect(status).toBe(200);
+    expect(json.totalScore).toBeGreaterThan(0);
+  });
+});
+
+function callStart(roomCode: string, playerId: string) {
+  const { req, res, status, json } = fakeReqRes({ roomCode, playerId, token: "t" });
+  return startHandler(req, res).then(() => ({ status: status(), json: json() as any }));
+}
+
+describe("api/start — test mode", () => {
+  const TM_ROOM = "TMOD";
+
+  beforeEach(() => {
+    fakeDb.store.set(`rooms/${TM_ROOM}`, { status: "playing", testMode: true, testSeed: 555444 });
+  });
+
+  it("every player's /api/start resolves to the room's shared testSeed", async () => {
+    const a = await callStart(TM_ROOM, "pA");
+    const b = await callStart(TM_ROOM, "pB");
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(a.json.seed).toBe(555444);
+    expect(b.json.seed).toBe(555444);
+    expect(a.json.seed).toBe(b.json.seed);
+  });
+
+  it("rejects a second /api/start for a player who already finished this round", async () => {
+    fakeDb.store.set(`rooms/${TM_ROOM}/players/pC`, { state: "finished" });
+    const { status, json } = await callStart(TM_ROOM, "pC");
+    expect(status).toBe(409);
+    expect(json.error).toBe("ส่งคำตอบแล้ว รอประกาศผล");
+  });
+
+  it("practice mode (testMode:false) gives each /api/start call its own random seed, not the room's testSeed", async () => {
+    fakeDb.store.set(`rooms/${TM_ROOM}`, { status: "playing", testMode: false, testSeed: null });
+    const { status, json } = await callStart(TM_ROOM, "pD");
+    expect(status).toBe(200);
+    expect(json.seed).not.toBe(555444);
+  });
+
+  it("practice mode allows a replay even after the player already finished", async () => {
+    fakeDb.store.set(`rooms/${TM_ROOM}`, { status: "playing", testMode: false, testSeed: null });
+    fakeDb.store.set(`rooms/${TM_ROOM}/players/pE`, { state: "finished" });
+    const { status } = await callStart(TM_ROOM, "pE");
+    expect(status).toBe(200);
+  });
+});
+
+describe("api/progress — itemStats", () => {
+  it("records shown/correct/optionCounts for every gradable item touched by a mission", async () => {
+    const playerId = "is1";
+    const sessionId = "is-s1";
+    await seedSession(sessionId, playerId);
+    const answers = bestAnswersFor(SEED);
+
+    await callProgress(playerId, sessionId, "rush", answers.rush);
+
+    const run = pickRun(SEED);
+    for (const id of run.rush.tfIds) {
+      const stat = (await fakeDb.collection("rooms").doc(ROOM_CODE).collection("itemStats").doc(id).get()).data() as any;
+      expect(stat.shown).toBe(1);
+      expect(stat.correct).toBe(1); // bestAnswersFor answers every TF item correctly
+      expect(stat.dim).toBeTruthy();
+      expect(stat.reportRef).toBeTruthy();
+    }
+  });
+
+  it("doesn't double-count a retried /api/progress call for the same session + mission", async () => {
+    const playerId = "is2";
+    const sessionId = "is-s2";
+    await seedSession(sessionId, playerId);
+    const answers = bestAnswersFor(SEED);
+
+    await callProgress(playerId, sessionId, "rush", answers.rush);
+    await callProgress(playerId, sessionId, "rush", answers.rush); // retry of the exact same mission+session
+
+    const run = pickRun(SEED);
+    const stat = (await fakeDb.collection("rooms").doc(ROOM_CODE).collection("itemStats").doc(run.rush.tfIds[0]).get()).data() as any;
+    expect(stat.shown).toBe(1);
+  });
+
+  it("does NOT record stats for a second (replay) session once the player already has a ranked session", async () => {
+    const playerId = "is3";
+    const firstSession = "is-s3a";
+    const secondSession = "is-s3b";
+    await seedSession(firstSession, playerId);
+    const answers = bestAnswersFor(SEED);
+    await callProgress(playerId, firstSession, "rush", answers.rush);
+
+    // A practice-mode replay: a new session for the same player, same room —
+    // seed only the session doc, not the player doc (re-seeding the player
+    // doc would wipe the statsSessionId this test is exercising, which a
+    // real replay via /api/start never does).
+    fakeDb.store.set(`rooms/${ROOM_CODE}/sessions/${secondSession}`, {
+      playerId,
+      seed: SEED,
+      submitted: false,
+      missionAnswers: {},
+      missionScores: {},
+    });
+    await callProgress(playerId, secondSession, "rush", answers.rush);
+
+    const run = pickRun(SEED);
+    const stat = (await fakeDb.collection("rooms").doc(ROOM_CODE).collection("itemStats").doc(run.rush.tfIds[0]).get()).data() as any;
+    // Only the first (ranked) session's answer counted — not doubled by the replay.
+    expect(stat.shown).toBe(1);
   });
 });
