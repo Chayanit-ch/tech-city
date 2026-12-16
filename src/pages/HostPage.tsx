@@ -394,7 +394,7 @@ export default function HostPage() {
                       {Math.floor(p.bestTimeSec / 60)}:{(p.bestTimeSec % 60).toString().padStart(2, "0")} · เล่น {p.runs} รอบ
                     </p>
                   </div>
-                  <span className="font-bold text-[#F5C76B]">{p.bestScore}</span>
+                  <span className="font-bold text-yellow">{p.bestScore}</span>
                 </div>
               ))}
           </div>
@@ -416,7 +416,7 @@ export default function HostPage() {
                   return (
                     <div key={m} className="flex items-center justify-between text-sm">
                       <span className="text-white/70">{MISSION_LABELS[m]}</span>
-                      <span className="font-semibold text-[#91D9C1]">{avg}</span>
+                      <span className="font-semibold text-mint">{avg}</span>
                     </div>
                   );
                 })}
