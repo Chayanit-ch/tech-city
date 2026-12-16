@@ -5,6 +5,42 @@
  * against unmodified. Lives under api/_lib (not api/*.test.ts) so it's
  * shared test infrastructure, not a test file or a route itself.
  */
+import { FieldValue } from "firebase-admin/firestore";
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !(v instanceof FieldValue) && !Array.isArray(v);
+}
+
+/**
+ * Mirrors real Firestore's write semantics closely enough for tests:
+ * FieldValue.increment() resolves against the previous value with no read
+ * required (its internal `operand` is a stable, enumerable property across
+ * SDK versions), and nested plain objects merge recursively — exactly how
+ * `set(data, { merge: true })` treats a nested map like `optionCounts`.
+ */
+function resolveFieldValues(prev: unknown, incoming: unknown): unknown {
+  if (incoming instanceof FieldValue) {
+    const operand = (incoming as unknown as { operand: number }).operand;
+    return (typeof prev === "number" ? prev : 0) + operand;
+  }
+  if (isPlainObject(incoming)) {
+    const prevObj = isPlainObject(prev) ? prev : {};
+    const result: Record<string, unknown> = { ...prevObj };
+    for (const [k, v] of Object.entries(incoming)) {
+      result[k] = resolveFieldValues(prevObj[k], v);
+    }
+    return result;
+  }
+  return incoming;
+}
+
+function mergeData(prev: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...prev };
+  for (const [k, v] of Object.entries(incoming)) {
+    result[k] = resolveFieldValues(prev[k], v);
+  }
+  return result;
+}
 
 export class FakeDoc {
   store: Map<string, Record<string, unknown>>;
@@ -21,12 +57,12 @@ export class FakeDoc {
     return { exists: data !== undefined, data: () => data, id: this.id };
   }
   async set(data: Record<string, unknown>, opts?: { merge?: boolean }) {
-    const prev = opts?.merge ? (this.store.get(this.path) ?? {}) : {};
-    this.store.set(this.path, { ...prev, ...data });
+    const prev = this.store.get(this.path) ?? {};
+    this.store.set(this.path, mergeData(opts?.merge ? prev : {}, data));
   }
   async update(data: Record<string, unknown>) {
     const prev = this.store.get(this.path) ?? {};
-    this.store.set(this.path, { ...prev, ...data });
+    this.store.set(this.path, mergeData(prev, data));
   }
   async delete() {
     this.store.delete(this.path);

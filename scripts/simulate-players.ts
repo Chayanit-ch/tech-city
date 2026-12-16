@@ -18,6 +18,13 @@
  * mid-mission when the game ends, exercising admin.endGame's "incomplete"
  * finalization path instead of everyone always finishing cleanly first.
  *
+ * Pass --concurrent to have every bot play all 5 missions at once (no
+ * --end-after needed) — a load-test dry run for "can N players go through
+ * the whole room at the same moment", reporting wall-clock time and
+ * success/failure counts at the end. Use a real classroom-sized --count
+ * (e.g. 60) against a test-mode room before a live session to check
+ * Firestore contention on the shared itemStats docs ahead of time.
+ *
  * Requires a room that already exists (create one first via /host).
  */
 import { pickRun } from "../src/systems/pickRun";
@@ -32,6 +39,7 @@ interface Args {
   count: number;
   pin?: string;
   endAfterSec?: number;
+  concurrent?: boolean;
 }
 
 function parseArgs(): Args {
@@ -53,7 +61,8 @@ function parseArgs(): Args {
     console.error("--end-after requires --pin=<ADMIN_PIN> (admin.endGame needs the PIN)");
     process.exit(1);
   }
-  return { url: url.replace(/\/$/, ""), room, count, pin: args.pin, endAfterSec };
+  const concurrent = args.concurrent === "true";
+  return { url: url.replace(/\/$/, ""), room, count, pin: args.pin, endAfterSec, concurrent };
 }
 
 const SKILL_TIERS = ["ace", "average", "weak"] as const;
@@ -172,11 +181,13 @@ async function joinOnePlayer(baseUrl: string, roomCode: string, index: number) {
 
 async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickname: string; playerId: string; token: string; tier: SkillTier }) {
   const { nickname, playerId, token, tier } = player;
+  const t0 = Date.now();
+  let progressFailures = 0;
 
   const startRes = await postJson<{ sessionId: string; seed: number }>(baseUrl, "/api/start", { roomCode, playerId, token });
   if (!startRes.ok) {
     console.warn(`[${nickname}] start failed: ${startRes.error}`);
-    return undefined;
+    return { ok: false as const, ms: Date.now() - t0 };
   }
   const { sessionId, seed } = startRes.data;
   console.log(`[${nickname}] /api/start seed=${seed}`);
@@ -204,6 +215,7 @@ async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickna
       answer: missionAnswers[missionId],
     });
     if (!progRes.ok) {
+      progressFailures++;
       console.warn(`[${nickname}] progress(${missionId}) failed: ${progRes.error}`);
     }
   }
@@ -221,10 +233,10 @@ async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickna
   });
   if (!submitRes.ok) {
     console.warn(`[${nickname}] submit failed: ${submitRes.error}`);
-    return { seed };
+    return { ok: false as const, seed, progressFailures, ms: Date.now() - t0 };
   }
   console.log(`[${nickname}] (${tier}) score=${submitRes.data.totalScore} rank=${submitRes.data.rank}`);
-  return { seed };
+  return { ok: progressFailures === 0, seed, progressFailures, ms: Date.now() - t0 };
 }
 
 async function waitForRoomPlaying(baseUrl: string, roomCode: string) {
@@ -241,7 +253,7 @@ async function waitForRoomPlaying(baseUrl: string, roomCode: string) {
 }
 
 async function main() {
-  const { url, room, count, pin, endAfterSec } = parseArgs();
+  const { url, room, count, pin, endAfterSec, concurrent } = parseArgs();
   console.log(`Simulating ${count} players joining room ${room} against ${url}...`);
 
   const joined: NonNullable<Awaited<ReturnType<typeof joinOnePlayer>>>[] = [];
@@ -264,7 +276,8 @@ async function main() {
     await waitForRoomPlaying(url, room);
   }
 
-  const results: (Awaited<ReturnType<typeof playOnePlayer>> | void)[] = [];
+  const results: Awaited<ReturnType<typeof playOnePlayer>>[] = [];
+  const batchStart = Date.now();
   if (endAfterSec !== undefined && pin) {
     console.log(`Room will be ended via admin.endGame in ${endAfterSec}s — players run concurrently so some are caught mid-mission.`);
     setTimeout(() => {
@@ -276,6 +289,9 @@ async function main() {
 
     console.log("Room is playing — simulating missions CONCURRENTLY...");
     results.push(...(await Promise.all(joined.map((player) => playOnePlayer(url, room, player)))));
+  } else if (concurrent) {
+    console.log(`Room is playing — load test: all ${joined.length} bots playing all 5 missions AT ONCE...`);
+    results.push(...(await Promise.all(joined.map((player) => playOnePlayer(url, room, player)))));
   } else {
     console.log("Room is playing — simulating missions...");
     for (const player of joined) {
@@ -283,18 +299,33 @@ async function main() {
       results.push(await playOnePlayer(url, room, player));
     }
   }
+  const batchMs = Date.now() - batchStart;
 
   // Test mode verification: every bot's /api/start should have resolved to
   // the SAME seed (set once by admin.startGame), proving they all played
   // identical content — pickRun(seed) is already proven deterministic
   // elsewhere, so same seed ⟹ same contentIds.
-  const seeds = results.filter((r): r is { seed: number } => Boolean(r)).map((r) => r.seed);
+  const seeds = results.filter((r): r is { seed: number } & typeof r => "seed" in r).map((r) => r.seed);
   const distinctSeeds = new Set(seeds);
   console.log(
     distinctSeeds.size <= 1
       ? `Test mode check: all ${seeds.length} bots got the same seed (${[...distinctSeeds][0]}) — identical contentIds confirmed.`
       : `Practice mode (or mixed): ${distinctSeeds.size} distinct seeds across ${seeds.length} bots.`
   );
+
+  if (concurrent) {
+    const ok = results.filter((r) => r.ok).length;
+    const totalProgressFailures = results.reduce((sum, r) => sum + ("progressFailures" in r ? (r.progressFailures ?? 0) : 0), 0);
+    const times = results.map((r) => r.ms).sort((a, b) => a - b);
+    const p50 = times[Math.floor(times.length * 0.5)];
+    const p95 = times[Math.floor(times.length * 0.95)];
+    console.log(
+      `Load test result: ${ok}/${results.length} bots completed all 5 missions + submit successfully ` +
+        `(${totalProgressFailures} individual /api/progress failures across all bots), ` +
+        `whole batch took ${(batchMs / 1000).toFixed(1)}s wall-clock, ` +
+        `per-bot time p50=${(p50 / 1000).toFixed(1)}s p95=${(p95 / 1000).toFixed(1)}s.`
+    );
+  }
 
   console.log("Done. Open /screen?room=" + room + " to see the final leaderboard.");
 }

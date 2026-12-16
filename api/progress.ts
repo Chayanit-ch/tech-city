@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
 import { verifyPlayerToken } from "./_lib/tokenAuth.js";
 import { validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
@@ -75,10 +76,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const itemStatsCol = roomRef.collection("itemStats");
 
     const result = await db.runTransaction(async (tx) => {
-      // Firestore transactions require every read to happen before any
-      // write — so the itemStats refs/snaps (which depend on `run`, which
-      // depends on `session`) must all be read here, before the session/
-      // player/itemStats writes later in this callback.
       const sessionSnap = await tx.get(sessionRef);
       if (!sessionSnap.exists) throw new HandledError(404, "ไม่พบเซสชันนี้");
       const session = sessionSnap.data() as {
@@ -122,8 +119,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const shouldRecordStats = isRankedSession && !alreadyRecordedThisMission;
 
       const hits = shouldRecordStats ? computeItemHits(missionId as MissionId, run, validation.data) : [];
-      const refs = hits.map((h) => itemStatsCol.doc(h.itemId));
-      const snaps = await Promise.all(refs.map((ref) => tx.get(ref)));
 
       tx.update(sessionRef, { missionAnswers, missionScores });
 
@@ -131,16 +126,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!player?.statsSessionId) playerUpdate.statsSessionId = sessionId;
       tx.set(playerRef, playerUpdate, { merge: true });
 
-      hits.forEach((hit, i) => {
-        const prev = snaps[i].data() as
-          | { shown?: number; correct?: number; optionCounts?: Record<string, number> }
-          | undefined;
+      // FieldValue.increment() is a server-side atomic op with no read
+      // required — unlike a read-modify-write, it never conflicts with
+      // another concurrent writer touching the same itemStats doc. That
+      // matters a lot here: in test mode every player shares the exact same
+      // item ids, so with a full classroom (~60 players) all finishing a
+      // mission around the same time, these ARE genuinely hot documents.
+      hits.forEach((hit) => {
+        const ref = itemStatsCol.doc(hit.itemId);
         tx.set(
-          refs[i],
+          ref,
           {
-            shown: (prev?.shown ?? 0) + 1,
-            correct: (prev?.correct ?? 0) + (hit.correct ? 1 : 0),
-            optionCounts: { ...(prev?.optionCounts ?? {}), [hit.chosenOptionId]: (prev?.optionCounts?.[hit.chosenOptionId] ?? 0) + 1 },
+            shown: FieldValue.increment(1),
+            correct: FieldValue.increment(hit.correct ? 1 : 0),
+            optionCounts: { [hit.chosenOptionId]: FieldValue.increment(1) },
             reportRef: hit.reportRef,
             dim: hit.dim,
           },
