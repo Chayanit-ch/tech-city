@@ -6,7 +6,9 @@ const CODEX_KEY = "techcity_codex_v1";
 const LAST_RUN_KEY = "techcity_last_run_v1";
 const ROOM_SESSION_KEY = "techcity_room_session_v1";
 const AVATAR_KEY = "techcity_avatar_v1";
+const AUDIO_PREFS_KEY = "techcity_audio_prefs_v1";
 const PENDING_SUBMIT_KEY = "techcity_pending_submit_v1";
+const PENDING_PROGRESS_KEY = "techcity_pending_progress_v1";
 
 function readSessionJSON<T>(key: string, fallback: T): T {
   try {
@@ -61,6 +63,23 @@ export function setSavedAvatar(avatar: Avatar) {
   writeJSON(AVATAR_KEY, avatar);
 }
 
+// ---- Separate music/SFX mute toggles, remembered across sessions ----
+
+export interface AudioPrefs {
+  musicMuted: boolean;
+  sfxMuted: boolean;
+}
+
+const DEFAULT_AUDIO_PREFS: AudioPrefs = { musicMuted: false, sfxMuted: false };
+
+export function getAudioPrefs(): AudioPrefs {
+  return readJSON<AudioPrefs>(AUDIO_PREFS_KEY, DEFAULT_AUDIO_PREFS);
+}
+
+export function setAudioPrefs(prefs: AudioPrefs) {
+  writeJSON(AUDIO_PREFS_KEY, prefs);
+}
+
 // ---- A submit that failed to reach the server is queued here and retried
 //      automatically (e.g. on next app load) until it succeeds ----
 
@@ -81,6 +100,32 @@ export function setPendingSubmit(entry: PendingSubmit | null) {
   else {
     try {
       localStorage.removeItem(PENDING_SUBMIT_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// ---- Same idea, but for a single mission's /api/progress call ----
+
+export interface PendingProgress {
+  roomCode: string;
+  playerId: string;
+  playerToken: string;
+  sessionId: string;
+  missionId: MissionId;
+  answer: unknown;
+}
+
+export function getPendingProgress(): PendingProgress | null {
+  return readJSON<PendingProgress | null>(PENDING_PROGRESS_KEY, null);
+}
+
+export function setPendingProgress(entry: PendingProgress | null) {
+  if (entry) writeJSON(PENDING_PROGRESS_KEY, entry);
+  else {
+    try {
+      localStorage.removeItem(PENDING_PROGRESS_KEY);
     } catch {
       // ignore
     }

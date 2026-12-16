@@ -2,22 +2,27 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
 import { verifyPlayerToken } from "./_lib/tokenAuth.js";
 import { validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
+import { validateAnswer } from "../src/systems/answerSchemas.js";
 import { pickRun } from "../src/systems/pickRun.js";
 import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle } from "../src/systems/scoring.js";
 import type { DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer } from "../src/types/index.js";
 
 function scoreMission(missionId: MissionId, run: ReturnType<typeof pickRun>, answer: unknown): number {
-  if (missionId === "planner") return scorePlanner(run.cityBrief, (answer as PlannerAnswer) ?? { builtTypes: [] });
-  if (missionId === "puzzle") return scorePuzzle((answer as PuzzleAnswer) ?? { matches: {} });
-  if (missionId === "detective")
-    return scoreDetective(
-      run.crisisCase,
-      (answer as DetectiveAnswer) ?? { irrelevantClueId: null, causeId: null, solutionId: null }
-    );
-  return scoreFuture(run.dilemma, (answer as FutureAnswer) ?? { planId: null, safeguardIds: [] });
+  if (missionId === "planner") return scorePlanner(run.cityBrief, answer as PlannerAnswer);
+  if (missionId === "puzzle") return scorePuzzle(answer as PuzzleAnswer);
+  if (missionId === "detective") return scoreDetective(run.crisisCase, answer as DetectiveAnswer);
+  return scoreFuture(run.dilemma, answer as FutureAnswer);
 }
 
 const VALID_MISSIONS: MissionId[] = ["planner", "puzzle", "detective", "future"];
+
+class HandledError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
@@ -42,6 +47,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: "ภารกิจไม่ถูกต้อง" });
   }
 
+  const validation = validateAnswer(missionId as MissionId, answer);
+  if (!validation.ok) {
+    return res.status(400).json({
+      error: `คำตอบของภารกิจไม่ถูกต้อง (${validation.error.field}): ${validation.error.message}`,
+      field: validation.error.field,
+    });
+  }
+
   const db = getAdminDb()!;
   const code = normalizeRoomCode(roomCode);
   const ok = await verifyPlayerToken(db, code, playerId, String(token ?? ""));
@@ -49,28 +62,52 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const roomRef = db.collection("rooms").doc(code);
   const sessionRef = roomRef.collection("sessions").doc(sessionId);
-  const sessionSnap = await sessionRef.get();
-  if (!sessionSnap.exists) return res.status(404).json({ error: "ไม่พบเซสชันนี้" });
-  const session = sessionSnap.data() as {
-    playerId: string;
-    seed: number;
-    submitted: boolean;
-    missionAnswers?: Record<string, unknown>;
-    missionScores?: Record<string, number>;
-  };
-  if (session.playerId !== playerId) return res.status(403).json({ error: "เซสชันไม่ตรงกับผู้เล่น" });
-  if (session.submitted) return res.status(409).json({ error: "ส่งคะแนนไปแล้ว" });
+  const playerRef = roomRef.collection("players").doc(playerId);
 
-  const run = pickRun(session.seed);
-  const score = scoreMission(missionId as MissionId, run, answer);
+  try {
+    // Read, score, and write the session + player docs atomically so two
+    // concurrent /api/progress calls for the same session (e.g. a retried
+    // request after a flaky connection) can never produce a liveScore that
+    // reflects only one of the two writes.
+    const result = await db.runTransaction(async (tx) => {
+      const sessionSnap = await tx.get(sessionRef);
+      if (!sessionSnap.exists) throw new HandledError(404, "ไม่พบเซสชันนี้");
+      const session = sessionSnap.data() as {
+        playerId: string;
+        seed: number;
+        submitted: boolean;
+        missionAnswers?: Record<string, unknown>;
+        missionScores?: Record<string, number>;
+      };
+      if (session.playerId !== playerId) throw new HandledError(403, "เซสชันไม่ตรงกับผู้เล่น");
+      if (session.submitted) throw new HandledError(409, "ส่งคะแนนไปแล้ว");
 
-  const missionAnswers = { ...(session.missionAnswers ?? {}), [missionId]: answer };
-  const missionScores = { ...(session.missionScores ?? {}), [missionId]: score };
-  await sessionRef.update({ missionAnswers, missionScores });
+      // Deterministic from the seed alone — no exclude list, so this always
+      // reproduces exactly the run the client displayed (see gameStore.ts's
+      // startRoomGame for why an exclude list must never be passed here).
+      const run = pickRun(session.seed);
+      const score = scoreMission(missionId as MissionId, run, validation.data);
 
-  const missionsDone = Object.keys(missionScores).length;
-  const liveScore = Object.values(missionScores).reduce((a, b) => a + b, 0);
-  await roomRef.collection("players").doc(playerId).set({ missionsDone, liveScore, lastSeen: Date.now() }, { merge: true });
+      // Idempotent per (sessionId, missionId): re-submitting the same
+      // mission just overwrites its entry with a freshly recomputed score,
+      // then missionsDone/liveScore are rebuilt from scratch from the full
+      // map — never incremented — so a duplicate or retried call can't
+      // double-count. Missions may be completed in any order since each
+      // entry is independently keyed by its own missionId.
+      const missionAnswers = { ...(session.missionAnswers ?? {}), [missionId]: validation.data };
+      const missionScores = { ...(session.missionScores ?? {}), [missionId]: score };
+      const missionsDone = Object.keys(missionScores).length;
+      const liveScore = Object.values(missionScores).reduce((a, b) => a + b, 0);
 
-  return res.status(200).json({ missionScore: score, missionsDone, liveScore });
+      tx.update(sessionRef, { missionAnswers, missionScores });
+      tx.set(playerRef, { missionsDone, liveScore, lastSeen: Date.now() }, { merge: true });
+
+      return { score, missionsDone, liveScore };
+    });
+
+    return res.status(200).json({ missionScore: result.score, missionsDone: result.missionsDone, liveScore: result.liveScore });
+  } catch (err) {
+    if (err instanceof HandledError) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
 }

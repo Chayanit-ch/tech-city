@@ -15,7 +15,13 @@ import {
   ArrowLeft,
   Download,
 } from "lucide-react";
-import { subscribeRoomStatus, subscribeRoomPlayers, isPlayerOnline, type RoomStatusInfo } from "../services/roomService";
+import {
+  subscribeRoomStatus,
+  subscribeRoomPlayers,
+  isPlayerOnline,
+  compareByScore,
+  type RoomStatusInfo,
+} from "../services/roomService";
 import AvatarBadge from "../components/ui/AvatarBadge";
 import type { MissionId, RoomPlayerRecord, RoomRecord } from "../types";
 
@@ -39,7 +45,7 @@ const MISSION_LABELS: Record<MissionId, string> = {
 
 function downloadCsv(players: RoomPlayerRecord[], roomCode: string) {
   const header = ["อันดับ", "ชื่อเล่น", "คะแนนรวม", "เวลา(วิ)", "จำนวนรอบ", ...Object.values(MISSION_LABELS)];
-  const ranked = [...players].filter((p) => p.runs > 0).sort((a, b) => b.bestScore - a.bestScore);
+  const ranked = [...players].filter((p) => p.runs > 0).sort(compareByScore);
   const rows = ranked.map((p, i) => [
     i + 1,
     p.nickname,
@@ -223,7 +229,7 @@ export default function HostPage() {
     );
   }
 
-  const ranked = [...players].sort((a, b) => b.bestScore - a.bestScore || a.bestTimeSec - b.bestTimeSec);
+  const ranked = [...players].sort(compareByScore);
   const finishedPlayers = players.filter((p) => p.runs > 0);
   const avgScore = finishedPlayers.length
     ? Math.round(finishedPlayers.reduce((sum, p) => sum + p.bestScore, 0) / finishedPlayers.length)

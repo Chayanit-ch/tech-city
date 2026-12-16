@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Crown, Users, AlertCircle, CheckCircle2 } from "lucide-react";
-import { subscribeRoomPlayers, subscribeRoomStatus, isPlayerOnline } from "../services/roomService";
+import { subscribeRoomPlayers, subscribeRoomStatus, isPlayerOnline, displayScore, compareByScore } from "../services/roomService";
 import AvatarBadge from "../components/ui/AvatarBadge";
+import { playSfx, resumeAudio } from "../utils/audio";
 import type { RoomPlayerRecord, RoomStatusId } from "../types";
 
 const medalColors = ["#F5C76B", "#C7CEDA", "#D18A5B"];
 const MISSION_COUNT = 4;
-
-function currentScore(p: RoomPlayerRecord): number {
-  return p.state === "finished" ? p.bestScore : p.liveScore;
-}
 
 function useElapsed(startedAt: number | null) {
   const [now, setNow] = useState(Date.now());
@@ -44,7 +41,7 @@ export default function ScreenPage() {
     if (!roomCode) return;
     const unsub1 = subscribeRoomPlayers(roomCode, (data, error) => {
       setConnError(Boolean(error));
-      const ranked = [...data].sort((a, b) => currentScore(b) - currentScore(a));
+      const ranked = [...data].sort(compareByScore);
       const moves: Record<string, "up" | "down" | null> = {};
       ranked.forEach((entry, idx) => {
         const prev = prevRanks.current[entry.id];
@@ -56,6 +53,7 @@ export default function ScreenPage() {
       });
       setMovement(moves);
       setPlayers(data);
+      if (Object.values(moves).some((m) => m === "up")) playSfx("rankUp", false);
       const t = setTimeout(() => setMovement({}), 1500);
       return () => clearTimeout(t);
     });
@@ -78,11 +76,14 @@ export default function ScreenPage() {
     );
   }
 
-  const ranked = [...players].sort((a, b) => currentScore(b) - currentScore(a));
+  const ranked = [...players].sort(compareByScore);
   const finishedCount = players.filter((p) => p.state === "finished").length;
 
   return (
-    <div className="w-full h-full bg-gradient-to-br from-[#101B35] via-[#16224a] to-[#0b1226] flex flex-col p-8 overflow-hidden">
+    <div
+      onClick={resumeAudio}
+      className="w-full h-full bg-gradient-to-br from-[#101B35] via-[#16224a] to-[#0b1226] flex flex-col p-8 overflow-hidden"
+    >
       {connError && (
         <div className="mb-4 rounded-lg px-4 py-2 text-sm flex items-center gap-2 bg-red-500/15 text-red-200 animate-pulse">
           <AlertCircle size={16} /> กำลังเชื่อมต่อใหม่...
@@ -154,7 +155,7 @@ export default function ScreenPage() {
                         {entry.state === "finished" && <CheckCircle2 size={14} className="text-emerald-400" />}
                       </p>
                     </div>
-                    <div className="text-3xl font-extrabold text-[#F5C76B] tabular-nums">{currentScore(entry)}</div>
+                    <div className="text-3xl font-extrabold text-[#F5C76B] tabular-nums">{displayScore(entry)}</div>
                   </div>
                 );
               })}
@@ -208,7 +209,7 @@ export default function ScreenPage() {
                   <AvatarBadge avatar={p.avatar} size={56} />
                   <p className="font-bold">{p.nickname}</p>
                   <p className="text-2xl font-extrabold" style={{ color: medalColors[rankIdx] }}>
-                    {currentScore(p)}
+                    {displayScore(p)}
                   </p>
                   <div
                     className="w-32 rounded-t-xl flex items-start justify-center pt-2 text-2xl font-extrabold text-[#101B35]"
@@ -226,7 +227,7 @@ export default function ScreenPage() {
                 <span className="w-6 text-center font-bold text-white/60">{i + 1}</span>
                 <AvatarBadge avatar={p.avatar} size={28} />
                 <span className="flex-1 truncate">{p.nickname}</span>
-                <span className="font-bold text-[#F5C76B]">{currentScore(p)}</span>
+                <span className="font-bold text-[#F5C76B]">{displayScore(p)}</span>
               </div>
             ))}
           </div>

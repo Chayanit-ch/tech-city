@@ -4,7 +4,7 @@ import { useGameStore } from "../../store/gameStore";
 import { getGrade, MISSION_MAX, TOTAL_MAX, totalScore } from "../../systems/scoring";
 import { KNOWLEDGE_CARDS } from "../../systems/codex";
 import { buildReview } from "../../systems/review";
-import { playSfx } from "../../utils/audio";
+import { playSfx, playMusic } from "../../utils/audio";
 import { subscribeRoomStatus, subscribeRoomPlayers, rankedPlayers } from "../../services/roomService";
 import type { RoomPlayerRecord, RoomStatusId } from "../../types";
 
@@ -26,6 +26,7 @@ export default function ResultScreen() {
   const startRoomGame = useGameStore((s) => s.startRoomGame);
   const retryPendingSubmit = useGameStore((s) => s.retryPendingSubmit);
   const muted = useGameStore((s) => s.muted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
   const justUnlockedCardIds = useGameStore((s) => s.justUnlockedCardIds);
   const finalScore = useGameStore((s) => s.finalScore);
   const finalRank = useGameStore((s) => s.finalRank);
@@ -49,6 +50,7 @@ export default function ResultScreen() {
 
   useEffect(() => {
     playSfx("celebrate", muted);
+    playMusic("result", musicMuted);
     const duration = 1200;
     const start = performance.now();
     const tick = (now: number) => {

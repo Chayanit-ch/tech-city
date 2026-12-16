@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { playSfx } from "../utils/audio";
+import { useGameStore } from "../store/gameStore";
 
 const MOVE_THRESHOLD_PX = 6;
 const SCROLL_EDGE_PX = 60;
@@ -77,7 +79,10 @@ export function useDragDrop({
     if (!id) return;
     if (shouldDrop && wasMoved) {
       const zone = findZone(x, y);
-      if (zone) onDrop(id, zone);
+      if (zone) {
+        playSfx("drop", useGameStore.getState().muted);
+        onDrop(id, zone);
+      }
     } else if (shouldDrop && !wasMoved) {
       onTap?.(id);
     }
@@ -99,6 +104,7 @@ export function useDragDrop({
         if (Math.hypot(dx, dy) > MOVE_THRESHOLD_PX) {
           movedRef.current = true;
           setDraggingId(itemId);
+          playSfx("pickup", useGameStore.getState().muted);
           if (!rafStarted) {
             rafStarted = true;
             rafRef.current = requestAnimationFrame(tick);

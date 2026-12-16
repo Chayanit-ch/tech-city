@@ -9,9 +9,11 @@ import ResultScreen from "./components/ui/ResultScreen";
 import LeaderboardScreen from "./components/ui/LeaderboardScreen";
 import AdminScreen from "./components/ui/AdminScreen";
 import CodexScreen from "./components/ui/CodexScreen";
+import DebugOverlay from "./components/ui/DebugOverlay";
 
 const HostPage = lazy(() => import("./pages/HostPage"));
 const ScreenPage = lazy(() => import("./pages/ScreenPage"));
+const AudioTestPage = lazy(() => import("./pages/AudioTestPage"));
 
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
@@ -58,6 +60,11 @@ function App() {
     } else if (room) {
       setRoomCode(room.trim().toUpperCase());
     }
+    // A mission's score or the final submit may have failed to reach the
+    // server last session (e.g. the player closed the tab mid-request) —
+    // retry both automatically now instead of leaving them stuck silently.
+    void useGameStore.getState().retryPendingProgress();
+    void useGameStore.getState().retryPendingSubmit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -75,6 +82,13 @@ function App() {
       </Suspense>
     );
   }
+  if (path === "/audio-test") {
+    return (
+      <Suspense fallback={null}>
+        <AudioTestPage />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="w-full h-full relative overflow-hidden select-none">
@@ -87,6 +101,7 @@ function App() {
       {screen === "leaderboard" && <LeaderboardScreen />}
       {screen === "admin" && <AdminScreen />}
       {screen === "codex" && <CodexScreen />}
+      <DebugOverlay />
     </div>
   );
 }

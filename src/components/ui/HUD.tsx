@@ -1,4 +1,4 @@
-import { Pause, RotateCw, Volume2, VolumeX, Coins, Navigation } from "lucide-react";
+import { Pause, RotateCw, Volume2, VolumeX, Music, Music2, Coins, Navigation } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
 import { ZONES, MISSION_COLORS } from "../../systems/missionZones";
 import { requestCameraReset } from "../../components/camera/CameraRig";
@@ -22,6 +22,8 @@ export default function HUD() {
   const setPaused = useGameStore((s) => s.setPaused);
   const muted = useGameStore((s) => s.muted);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const totalMissionTimeSec = useGameStore((s) => s.totalMissionTimeSec());
   const setAutoWalkTarget = useGameStore((s) => s.setAutoWalkTarget);
 
@@ -60,10 +62,18 @@ export default function HUD() {
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             onClick={() => {
-              toggleMuted();
-              setMusicMuted(!muted);
+              toggleMusicMuted();
+              setMusicMuted(!musicMuted);
             }}
             className="w-10 h-10 rounded-full glass-panel flex items-center justify-center hover:bg-white/10"
+            aria-label="เปิด/ปิดเพลง"
+          >
+            {musicMuted ? <Music2 size={18} className="opacity-40" /> : <Music size={18} />}
+          </button>
+          <button
+            onClick={toggleMuted}
+            className="w-10 h-10 rounded-full glass-panel flex items-center justify-center hover:bg-white/10"
+            aria-label="เปิด/ปิดเสียงเอฟเฟกต์"
           >
             {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>

@@ -1,7 +1,6 @@
-import { Play, Home, RotateCcw, Volume2, VolumeX, Zap, ZapOff } from "lucide-react";
+import { Play, Home, RotateCcw, Volume2, VolumeX, Music, Music2, Zap, ZapOff } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
-import { setMusicMuted } from "../../utils/audio";
-import { playSfx } from "../../utils/audio";
+import { setMusicMuted, playSfx } from "../../utils/audio";
 
 export default function PauseMenu() {
   const setPaused = useGameStore((s) => s.setPaused);
@@ -10,6 +9,8 @@ export default function PauseMenu() {
   const leaderboardMode = useGameStore((s) => s.leaderboardMode);
   const muted = useGameStore((s) => s.muted);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const lowPerfMode = useGameStore((s) => s.lowPerfMode);
   const setLowPerfMode = useGameStore((s) => s.setLowPerfMode);
 
@@ -26,16 +27,25 @@ export default function PauseMenu() {
         >
           <Play size={18} fill="white" /> เล่นต่อ
         </button>
-        <button
-          onClick={() => {
-            toggleMuted();
-            setMusicMuted(!muted);
-          }}
-          className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
-        >
-          {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-          {muted ? "เปิดเสียง" : "ปิดเสียง"}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => {
+              toggleMusicMuted();
+              setMusicMuted(!musicMuted);
+            }}
+            className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
+          >
+            {musicMuted ? <Music2 size={16} className="opacity-40" /> : <Music size={16} />}
+            เพลง
+          </button>
+          <button
+            onClick={toggleMuted}
+            className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
+          >
+            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            เอฟเฟกต์
+          </button>
+        </div>
         <button
           onClick={() => {
             playSfx("click", muted);

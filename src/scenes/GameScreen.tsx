@@ -10,7 +10,7 @@ import CityPlanner from "../missions/CityPlanner";
 import TechPuzzle from "../missions/TechPuzzle";
 import CrisisDetective from "../missions/CrisisDetective";
 import FutureDecision from "../missions/FutureDecision";
-import { resumeAudio, startAmbientMusic } from "../utils/audio";
+import { resumeAudio, playMusic } from "../utils/audio";
 
 const MISSION_COMPONENTS: Record<string, React.ComponentType> = {
   planner: CityPlanner,
@@ -31,16 +31,18 @@ export default function GameScreen() {
   const finaleActive = useGameStore((s) => s.finaleActive);
   const setFinaleActive = useGameStore((s) => s.setFinaleActive);
   const setScreen = useGameStore((s) => s.setScreen);
-  const muted = useGameStore((s) => s.muted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
   const lowPerfMode = useGameStore((s) => s.lowPerfMode);
   const setLowPerfMode = useGameStore((s) => s.setLowPerfMode);
   const finaleTriggered = useRef(false);
 
   useEffect(() => {
     resumeAudio();
-    startAmbientMusic(muted);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    playMusic(activeMission ? "mission" : "city", musicMuted);
+  }, [activeMission, musicMuted]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

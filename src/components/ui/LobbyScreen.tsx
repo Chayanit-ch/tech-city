@@ -5,7 +5,7 @@ import { subscribeRoomPlayers, subscribeRoomStatus } from "../../services/roomSe
 import { updateProfile } from "../../services/roomApi";
 import AvatarCustomizer from "./AvatarCustomizer";
 import AvatarBadge from "./AvatarBadge";
-import { playSfx } from "../../utils/audio";
+import { playSfx, playMusic, resumeAudio } from "../../utils/audio";
 import type { RoomPlayerRecord, RoomStatusId } from "../../types";
 
 export default function LobbyScreen() {
@@ -19,6 +19,7 @@ export default function LobbyScreen() {
   const setAvatar = useGameStore((s) => s.setAvatar);
   const startRoomGame = useGameStore((s) => s.startRoomGame);
   const muted = useGameStore((s) => s.muted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
 
   const [players, setPlayers] = useState<RoomPlayerRecord[]>([]);
   const [roomName, setRoomName] = useState<string | null>(null);
@@ -26,6 +27,12 @@ export default function LobbyScreen() {
   const [connError, setConnError] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const countdownStarted = useRef(false);
+
+  useEffect(() => {
+    resumeAudio();
+    playMusic("menu", musicMuted);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!roomCode) return;
@@ -54,13 +61,13 @@ export default function LobbyScreen() {
   useEffect(() => {
     if (countdown === null) return;
     if (countdown <= 0) {
-      playSfx("complete", muted);
+      playSfx("countdownGo", muted);
       void startRoomGame().then((ok) => {
         if (ok) setScreen("game");
       });
       return;
     }
-    playSfx("click", muted);
+    playSfx("countdownTick", muted, countdown);
     const t = setTimeout(() => setCountdown((c) => (c !== null ? c - 1 : null)), 800);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps

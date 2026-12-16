@@ -4,6 +4,7 @@ import { verifyPlayerToken } from "./_lib/tokenAuth.js";
 import { validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
 import { pickRun } from "../src/systems/pickRun.js";
 import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle } from "../src/systems/scoring.js";
+import { compareByScore, type ScoredPlayer } from "../src/systems/leaderboard.js";
 import type { DetectiveAnswer, FutureAnswer, PlannerAnswer, PuzzleAnswer } from "../src/types/index.js";
 
 const MIN_WALL_MS = 60_000; // a full run can't plausibly finish in under a minute
@@ -90,13 +91,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     );
   });
 
-  const playersSnap = await roomRef.collection("players").orderBy("bestScore", "desc").get();
-  const rankIdx = playersSnap.docs.findIndex((d) => d.id === playerId);
+  // Rank with the exact same displayScore/compareByScore rule /screen and
+  // /host use — a plain Firestore orderBy("bestScore") would rank this
+  // player correctly (they just finished) but ignore every other player's
+  // in-progress liveScore, disagreeing with what the projector was showing
+  // a moment earlier.
+  const playersSnap = await roomRef.collection("players").get();
+  const ranked = playersSnap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as ScoredPlayer) }))
+    .sort(compareByScore);
+  const rankIdx = ranked.findIndex((p) => p.id === playerId);
 
   return res.status(200).json({
     totalScore: total,
     missionScores,
     rank: rankIdx === -1 ? null : rankIdx + 1,
-    total: playersSnap.size,
+    total: ranked.length,
   });
 }

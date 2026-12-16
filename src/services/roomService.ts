@@ -1,6 +1,8 @@
 import { getDb } from "./firebase";
 import type { Avatar, RoomPlayerRecord, RoomStatusId } from "../types";
 import { DEFAULT_AVATAR } from "../data/avatarPresets";
+export { displayScore, compareByScore } from "../systems/leaderboard";
+import { compareByScore } from "../systems/leaderboard";
 
 export interface RoomStatusInfo {
   name: string;
@@ -113,7 +115,5 @@ export function isPlayerOnline(player: RoomPlayerRecord): boolean {
 }
 
 export function rankedPlayers(players: RoomPlayerRecord[]): RoomPlayerRecord[] {
-  return [...players]
-    .filter((p) => p.runs > 0)
-    .sort((a, b) => b.bestScore - a.bestScore || a.bestTimeSec - b.bestTimeSec);
+  return [...players].sort(compareByScore);
 }

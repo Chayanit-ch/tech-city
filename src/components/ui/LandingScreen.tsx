@@ -2,6 +2,8 @@ import { useState } from "react";
 import {
   Volume2,
   VolumeX,
+  Music,
+  Music2,
   Trophy,
   HelpCircle,
   Play,
@@ -14,9 +16,9 @@ import {
 } from "lucide-react";
 import AnimatedBackdrop from "./AnimatedBackdrop";
 import CodeBoxInput from "./CodeBoxInput";
-import AvatarCustomizer from "./AvatarCustomizer";
+import AvatarSetupScreen from "./AvatarSetupScreen";
 import { useGameStore } from "../../store/gameStore";
-import { playSfx, resumeAudio, setMusicMuted, startAmbientMusic } from "../../utils/audio";
+import { playSfx, resumeAudio, playMusic, setMusicMuted } from "../../utils/audio";
 import { validateNickname } from "../../systems/validation";
 import { unlockedCards, TOTAL_KNOWLEDGE_CARDS } from "../../systems/codex";
 
@@ -32,6 +34,8 @@ export default function LandingScreen() {
   const setScreen = useGameStore((s) => s.setScreen);
   const muted = useGameStore((s) => s.muted);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
+  const musicMuted = useGameStore((s) => s.musicMuted);
+  const toggleMusicMuted = useGameStore((s) => s.toggleMusicMuted);
   const startSoloRun = useGameStore((s) => s.startSoloRun);
   const checkRoomCode = useGameStore((s) => s.checkRoomCode);
   const joinRoomWithProfile = useGameStore((s) => s.joinRoomWithProfile);
@@ -51,6 +55,8 @@ export default function LandingScreen() {
   const codexCount = unlockedCards(unlockedTags).length;
 
   const chooseMode = (next: Mode) => {
+    resumeAudio();
+    playMusic("menu", musicMuted);
     playSfx("click", muted);
     setError("");
     if (next === "solo") setRoomCode(null);
@@ -64,7 +70,6 @@ export default function LandingScreen() {
       return;
     }
     resumeAudio();
-    startAmbientMusic(muted);
     playSfx("click", muted);
     setNickname(check.clean);
     setLoading(true);
@@ -115,7 +120,6 @@ export default function LandingScreen() {
     }
     setError("");
     resumeAudio();
-    startAmbientMusic(muted);
     playSfx("click", muted);
     const ok = await joinRoomWithProfile(check.clean, avatar);
     if (ok) {
@@ -125,23 +129,37 @@ export default function LandingScreen() {
     }
   };
 
-  const handleMute = () => {
+  const handleToggleSfx = () => {
     resumeAudio();
     toggleMuted();
-    setMusicMuted(!muted);
+  };
+
+  const handleToggleMusic = () => {
+    resumeAudio();
+    toggleMusicMuted();
+    setMusicMuted(!musicMuted);
   };
 
   return (
     <div className="w-full h-full relative flex flex-col items-center justify-center px-4 overflow-y-auto py-8">
       <AnimatedBackdrop />
 
-      <button
-        onClick={handleMute}
-        className="absolute top-4 right-4 z-10 w-11 h-11 rounded-full glass-panel flex items-center justify-center hover:bg-white/10 transition"
-        aria-label="เปิด/ปิดเสียง"
-      >
-        {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
-      </button>
+      <div className="absolute top-4 right-4 z-10 flex gap-2">
+        <button
+          onClick={handleToggleMusic}
+          className="w-11 h-11 rounded-full glass-panel flex items-center justify-center hover:bg-white/10 transition"
+          aria-label="เปิด/ปิดเพลง"
+        >
+          {musicMuted ? <Music2 size={20} className="opacity-40" /> : <Music size={20} />}
+        </button>
+        <button
+          onClick={handleToggleSfx}
+          className="w-11 h-11 rounded-full glass-panel flex items-center justify-center hover:bg-white/10 transition"
+          aria-label="เปิด/ปิดเสียงเอฟเฟกต์"
+        >
+          {muted ? <VolumeX size={20} /> : <Volume2 size={20} />}
+        </button>
+      </div>
 
       <div className="relative z-10 flex flex-col items-center w-full">
         <div className="flex flex-col items-center gap-2 mb-6 animate-fadeIn">
@@ -237,91 +255,76 @@ export default function LandingScreen() {
         )}
 
         {mode === "join-profile" && (
-          <div className="glass-panel rounded-2xl p-5 w-full max-w-sm flex flex-col gap-3 animate-popIn">
-            <div className="flex items-center gap-2 mb-1">
-              {!codeLocked && (
+          <AvatarSetupScreen
+            avatar={avatar}
+            onAvatarChange={setAvatar}
+            breadcrumb={
+              <div className="flex items-center gap-2">
+                {!codeLocked && (
+                  <button
+                    onClick={() => chooseMode("join-code")}
+                    className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 shrink-0"
+                  >
+                    <ArrowLeft size={14} />
+                  </button>
+                )}
+                <div>
+                  <p className="text-xs text-white/60 font-medium">เข้าร่วมห้องเรียน</p>
+                  {(roomName || roomCode) && (
+                    <p className="text-sm font-bold text-emerald-300">
+                      ห้อง {roomName ?? roomCode} ({roomCode})
+                    </p>
+                  )}
+                </div>
+              </div>
+            }
+            nickname={{
+              value: nickname,
+              onChange: (v) => {
+                setNickname(v);
+                setError("");
+              },
+              placeholder: "ใส่ชื่อเล่นของคุณ",
+              onEnter: handleJoin,
+            }}
+            error={error || joinError}
+            primaryLabel={joinBusy ? "กำลังเข้าร่วม..." : "เข้าห้องรอ"}
+            primaryBusy={joinBusy}
+            primaryIcon={<Play size={20} fill="white" />}
+            onPrimary={handleJoin}
+          />
+        )}
+
+        {mode === "solo" && (
+          <AvatarSetupScreen
+            avatar={avatar}
+            onAvatarChange={setAvatar}
+            breadcrumb={
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => chooseMode("join-code")}
+                  onClick={() => chooseMode("choose")}
                   className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 shrink-0"
                 >
                   <ArrowLeft size={14} />
                 </button>
-              )}
-              <div>
-                <p className="text-xs text-white/60 font-medium">เข้าร่วมห้องเรียน</p>
-                {(roomName || roomCode) && (
-                  <p className="text-sm font-bold text-emerald-300">
-                    ห้อง {roomName ?? roomCode} ({roomCode})
-                  </p>
-                )}
+                <p className="text-xs text-white/60 font-medium">เล่นคนเดียว</p>
               </div>
-            </div>
-
-            <input
-              id="nickname"
-              value={nickname}
-              onChange={(e) => {
-                setNickname(e.target.value);
+            }
+            nickname={{
+              value: nickname,
+              onChange: (v) => {
+                setNickname(v);
                 setError("");
-              }}
-              maxLength={16}
-              placeholder="ใส่ชื่อเล่นของคุณ"
-              className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/15 outline-none focus:border-[#39C6D8] placeholder:text-white/30 text-white"
-            />
-
-            <AvatarCustomizer avatar={avatar} onChange={setAvatar} />
-
-            {(error || joinError) && <p className="text-red-300 text-xs">{error || joinError}</p>}
-
-            <button
-              onClick={handleJoin}
-              disabled={joinBusy}
-              className="w-full mt-1 py-3.5 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-bold text-lg flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 hover:brightness-110 active:scale-[0.98] transition disabled:opacity-60"
-            >
-              {joinBusy ? <Loader2 size={20} className="animate-spin" /> : <Play size={20} fill="white" />}
-              {joinBusy ? "กำลังเข้าร่วม..." : "เข้าร่วมห้อง"}
-            </button>
-          </div>
-        )}
-
-        {mode === "solo" && (
-          <div className="glass-panel rounded-2xl p-5 w-full max-w-sm flex flex-col gap-3 animate-popIn">
-            <div className="flex items-center gap-2 mb-1">
-              <button
-                onClick={() => chooseMode("choose")}
-                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center hover:bg-white/20 shrink-0"
-              >
-                <ArrowLeft size={14} />
-              </button>
-              <p className="text-xs text-white/60 font-medium">เล่นคนเดียว</p>
-            </div>
-
-            <input
-              id="nickname-solo"
-              value={nickname}
-              onChange={(e) => {
-                setNickname(e.target.value);
-                setError("");
-              }}
-              onKeyDown={(e) => e.key === "Enter" && handleStartSolo()}
-              maxLength={16}
-              placeholder="เช่น นักพัฒนาเมือง99"
-              className="w-full px-4 py-3 rounded-xl bg-white/10 border border-white/15 outline-none focus:border-[#39C6D8] placeholder:text-white/30 text-white"
-            />
-
-            <AvatarCustomizer avatar={avatar} onChange={setAvatar} />
-
-            {error && <p className="text-red-300 text-xs">{error}</p>}
-
-            <button
-              onClick={handleStartSolo}
-              disabled={loading}
-              className="w-full mt-1 py-3.5 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-bold text-lg flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20 hover:brightness-110 active:scale-[0.98] transition disabled:opacity-60"
-            >
-              {loading ? <Loader2 size={20} className="animate-spin" /> : <Play size={20} fill="white" />}
-              {loading ? "กำลังเตรียมเมือง..." : "เริ่มเกม"}
-            </button>
-          </div>
+              },
+              placeholder: "เช่น นักพัฒนาเมือง99",
+              onEnter: handleStartSolo,
+            }}
+            error={error}
+            primaryLabel={loading ? "กำลังเตรียมเมือง..." : "เริ่มเกม"}
+            primaryBusy={loading}
+            primaryIcon={<Play size={20} fill="white" />}
+            onPrimary={handleStartSolo}
+          />
         )}
 
         <p className="text-white/35 text-xs mt-6 max-w-sm text-center">

@@ -28,8 +28,11 @@ import {
   reportProgress,
   submitRoomRun,
   type JoinCheckResult,
+  type ProgressResult,
 } from "../services/roomApi";
 import {
+  getAudioPrefs,
+  setAudioPrefs,
   getLastRunIds,
   getRoomSession,
   getSavedAvatar,
@@ -43,6 +46,8 @@ import {
   setRoomSession,
   getPendingSubmit,
   setPendingSubmit,
+  getPendingProgress,
+  setPendingProgress,
   unlockTags,
   type PendingSubmit,
 } from "../services/storageService";
@@ -82,13 +87,26 @@ interface GameStore {
   roomGameStarting: boolean;
   startRoomGame: () => Promise<boolean>;
 
-  reportMissionProgress: (id: MissionId) => void;
+  /** Which mission (if any) is currently waiting on its /api/progress response. */
+  missionSaving: MissionId | null;
+  /** Set when the last /api/progress call failed — cleared on a successful retry. */
+  progressError: string | null;
+  retryPendingProgress: () => Promise<void>;
+  /** Debug-only (?debug=1): what the client itself computed, kept even after the server overwrites missions[id].score. */
+  localMissionScores: Partial<Record<MissionId, number>>;
+  /** Debug-only (?debug=1): the raw last /api/progress response per mission. */
+  lastProgressResponses: Partial<Record<MissionId, ProgressResult>>;
 
   submitError: string | null;
   retryPendingSubmit: () => Promise<void>;
 
+  /** Sound-effects muted. */
   muted: boolean;
   toggleMuted: () => void;
+
+  /** Music muted — separate toggle from SFX. */
+  musicMuted: boolean;
+  toggleMusicMuted: () => void;
 
   seenTutorials: MissionId[];
   markTutorialSeen: (id: MissionId) => void;
@@ -112,19 +130,19 @@ interface GameStore {
   startSoloRun: () => void;
 
   toggleBuilding: (type: BuildingType) => void;
-  confirmPlanner: () => void;
+  confirmPlanner: () => Promise<void>;
 
   setPuzzleGuess: (techId: string, applicationId: string) => boolean;
-  confirmPuzzle: () => void;
+  confirmPuzzle: () => Promise<void>;
 
   setDetectiveIrrelevant: (clueId: string) => void;
   setDetectiveCause: (causeId: string) => void;
   setDetectiveSolution: (solutionId: string) => void;
-  confirmDetective: () => void;
+  confirmDetective: () => Promise<void>;
 
   setFuturePlan: (planId: string) => void;
   toggleFutureSafeguard: (id: string) => void;
-  confirmFuture: () => void;
+  confirmFuture: () => Promise<void>;
 
   missionTimerStartedAt: number | null;
   startMissionTimer: () => void;
@@ -162,10 +180,34 @@ interface GameStore {
   setCameraFlyTarget: (t: { pos: [number, number, number]; startedAt: number } | null) => void;
 }
 
-function reportProgressFor(missionId: MissionId, answer: unknown) {
+/**
+ * Room mode only: reports one mission's answer to the server and returns its
+ * authoritative score. The server is the source of truth here — the caller
+ * must overwrite its local score with the returned `missionScore` rather
+ * than trusting its own calculation (the two can legitimately differ: the
+ * server re-derives the run from the seed and scores against that). Returns
+ * null for solo mode (nothing to report) or if the request failed — on
+ * failure `progressError` is set and the attempt is queued for retry.
+ */
+async function reportProgressFor(missionId: MissionId, answer: unknown): Promise<ProgressResult | null> {
   const s = useGameStore.getState();
-  if (!s.playerId || !s.playerToken || !s.roomCode || !s.sessionId) return;
-  void reportProgress(s.roomCode, s.playerId, s.playerToken, s.sessionId, missionId, answer);
+  if (!s.playerId || !s.playerToken || !s.roomCode || !s.sessionId) return null;
+  const { roomCode, playerId, playerToken, sessionId } = s;
+  useGameStore.setState({ missionSaving: missionId, progressError: null });
+  const result = await reportProgress(roomCode, playerId, playerToken, sessionId, missionId, answer);
+  if (result.ok) {
+    const pending = getPendingProgress();
+    if (pending && pending.missionId === missionId && pending.sessionId === sessionId) setPendingProgress(null);
+    useGameStore.setState((state) => ({
+      missionSaving: null,
+      progressError: null,
+      lastProgressResponses: { ...state.lastProgressResponses, [missionId]: result.data },
+    }));
+    return result.data;
+  }
+  setPendingProgress({ roomCode, playerId, playerToken, sessionId, missionId, answer });
+  useGameStore.setState({ missionSaving: null, progressError: result.error });
+  return null;
 }
 
 export const useGameStore = create<GameStore>((set, get) => ({
@@ -257,13 +299,16 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return false;
     }
     const { seed, sessionId } = result.data;
-    const exclude = getLastRunIds() ?? undefined;
-    const runContent = pickRun(seed, {
-      cityBriefId: exclude?.cityBriefId,
-      techIds: exclude?.techIds,
-      crisisCaseId: exclude?.crisisCaseId,
-      dilemmaId: exclude?.dilemmaId,
-    });
+    // Room mode: NEVER pass an exclude list here. The server independently
+    // re-derives this same run from nothing but the seed (api/progress.ts,
+    // api/submit.ts both call pickRun(seed) with no exclude) to score
+    // missions authoritatively — if the client excluded different content
+    // than the server, the two pickRun() calls consume the shared RNG
+    // stream differently and diverge from the tech-pair pick onward, so the
+    // server ends up scoring against a *different* crisis case/dilemma than
+    // what the player actually saw (this was the root cause of missions 3
+    // and 4 always scoring 0 server-side after a player's first run).
+    const runContent = pickRun(seed);
     setLastRunIds(toRunContentIds(runContent));
     set({
       leaderboardMode: "cloud",
@@ -287,10 +332,35 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return true;
   },
 
-  reportMissionProgress: (id) => {
-    const s = get();
-    const answer = s.missions[id].answer;
-    reportProgressFor(id, answer);
+  missionSaving: null,
+  progressError: null,
+  localMissionScores: {},
+  lastProgressResponses: {},
+  retryPendingProgress: async () => {
+    const pending = getPendingProgress();
+    if (!pending) return;
+    set({ missionSaving: pending.missionId, progressError: null });
+    const result = await reportProgress(
+      pending.roomCode,
+      pending.playerId,
+      pending.playerToken,
+      pending.sessionId,
+      pending.missionId,
+      pending.answer
+    );
+    if (result.ok) {
+      setPendingProgress(null);
+      set((state) => ({
+        missionSaving: null,
+        progressError: null,
+        missions: {
+          ...state.missions,
+          [pending.missionId]: { ...state.missions[pending.missionId], score: result.data.missionScore },
+        },
+      }));
+    } else {
+      set({ missionSaving: null, progressError: result.error });
+    }
   },
 
   submitError: null,
@@ -316,8 +386,21 @@ export const useGameStore = create<GameStore>((set, get) => ({
     }
   },
 
-  muted: false,
-  toggleMuted: () => set((s) => ({ muted: !s.muted })),
+  muted: getAudioPrefs().sfxMuted,
+  toggleMuted: () =>
+    set((s) => {
+      const muted = !s.muted;
+      setAudioPrefs({ sfxMuted: muted, musicMuted: s.musicMuted });
+      return { muted };
+    }),
+
+  musicMuted: getAudioPrefs().musicMuted,
+  toggleMusicMuted: () =>
+    set((s) => {
+      const musicMuted = !s.musicMuted;
+      setAudioPrefs({ sfxMuted: s.muted, musicMuted });
+      return { musicMuted };
+    }),
 
   seenTutorials: getSeenTutorials(),
   markTutorialSeen: (id) => {
@@ -396,10 +479,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       };
     }),
 
-  confirmPlanner: () => {
+  confirmPlanner: async () => {
     const s = get();
     if (!s.runContent) return;
-    const score = scorePlanner(s.runContent.cityBrief, s.missions.planner.answer);
+    const localScore = scorePlanner(s.runContent.cityBrief, s.missions.planner.answer);
     const solvedTypes = s.missions.planner.answer.builtTypes.filter((type) =>
       s.runContent!.cityBrief.problems.some((p) => p.solvedBy.includes(type))
     );
@@ -408,7 +491,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const firstBuilt = builtOrder.find((t) => s.missions.planner.answer.builtTypes.includes(t));
     const flyPos = firstBuilt ? SMART_PLOTS[firstBuilt] : null;
     set((state) => ({
-      missions: { ...state.missions, planner: { ...state.missions.planner, completed: true, score } },
+      missions: { ...state.missions, planner: { ...state.missions.planner, completed: true, score: localScore } },
       unlockedTags: [...state.unlockedTags, ...newlyUnlocked],
       justUnlockedCardIds: [
         ...state.justUnlockedCardIds,
@@ -417,8 +500,20 @@ export const useGameStore = create<GameStore>((set, get) => ({
       cameraFlyTarget: flyPos
         ? { pos: [flyPos[0], flyPos[1], flyPos[2]] as [number, number, number], startedAt: Date.now() }
         : null,
+      localMissionScores: { ...state.localMissionScores, planner: localScore },
     }));
-    reportProgressFor("planner", s.missions.planner.answer);
+    if (s.leaderboardMode === "cloud") {
+      const result = await reportProgressFor("planner", s.missions.planner.answer);
+      // Room mode: the server is authoritative — it may legitimately score
+      // this differently from the client (e.g. it re-derives the run from
+      // the seed independently), so the displayed score always ends up as
+      // whatever the server returned, not the local calculation above.
+      if (result) {
+        set((state) => ({
+          missions: { ...state.missions, planner: { ...state.missions.planner, score: result.missionScore } },
+        }));
+      }
+    }
   },
 
   setPuzzleGuess: (techId, applicationId) => {
@@ -444,22 +539,30 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return correct;
   },
 
-  confirmPuzzle: () => {
+  confirmPuzzle: async () => {
     const s = get();
-    const score = scorePuzzle(s.missions.puzzle.answer);
+    const localScore = scorePuzzle(s.missions.puzzle.answer);
     const correctTechIds = Object.entries(s.missions.puzzle.answer.matches)
       .filter(([, v]) => v.correct)
       .map(([techId]) => techId);
     const newlyUnlocked = unlockTags(correctTechIds);
     set((state) => ({
-      missions: { ...state.missions, puzzle: { ...state.missions.puzzle, completed: true, score } },
+      missions: { ...state.missions, puzzle: { ...state.missions.puzzle, completed: true, score: localScore } },
       unlockedTags: [...state.unlockedTags, ...newlyUnlocked],
       justUnlockedCardIds: [
         ...state.justUnlockedCardIds,
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
+      localMissionScores: { ...state.localMissionScores, puzzle: localScore },
     }));
-    reportProgressFor("puzzle", get().missions.puzzle.answer);
+    if (s.leaderboardMode === "cloud") {
+      const result = await reportProgressFor("puzzle", get().missions.puzzle.answer);
+      if (result) {
+        set((state) => ({
+          missions: { ...state.missions, puzzle: { ...state.missions.puzzle, score: result.missionScore } },
+        }));
+      }
+    }
   },
 
   setDetectiveIrrelevant: (clueId) =>
@@ -492,20 +595,28 @@ export const useGameStore = create<GameStore>((set, get) => ({
       },
     })),
 
-  confirmDetective: () => {
+  confirmDetective: async () => {
     const s = get();
     if (!s.runContent) return;
-    const score = scoreDetective(s.runContent.crisisCase, s.missions.detective.answer);
+    const localScore = scoreDetective(s.runContent.crisisCase, s.missions.detective.answer);
     const newlyUnlocked = unlockTags([s.runContent.crisisCase.id]);
     set((state) => ({
-      missions: { ...state.missions, detective: { ...state.missions.detective, completed: true, score } },
+      missions: { ...state.missions, detective: { ...state.missions.detective, completed: true, score: localScore } },
       unlockedTags: [...state.unlockedTags, ...newlyUnlocked],
       justUnlockedCardIds: [
         ...state.justUnlockedCardIds,
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
+      localMissionScores: { ...state.localMissionScores, detective: localScore },
     }));
-    reportProgressFor("detective", s.missions.detective.answer);
+    if (s.leaderboardMode === "cloud") {
+      const result = await reportProgressFor("detective", s.missions.detective.answer);
+      if (result) {
+        set((state) => ({
+          missions: { ...state.missions, detective: { ...state.missions.detective, score: result.missionScore } },
+        }));
+      }
+    }
   },
 
   setFuturePlan: (planId) =>
@@ -520,20 +631,28 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return { missions: { ...s.missions, future: { ...s.missions.future, answer: { ...s.missions.future.answer, safeguardIds } } } };
     }),
 
-  confirmFuture: () => {
+  confirmFuture: async () => {
     const s = get();
     if (!s.runContent) return;
-    const score = scoreFuture(s.runContent.dilemma, s.missions.future.answer);
+    const localScore = scoreFuture(s.runContent.dilemma, s.missions.future.answer);
     const newlyUnlocked = unlockTags([s.runContent.dilemma.id]);
     set((state) => ({
-      missions: { ...state.missions, future: { ...state.missions.future, completed: true, score } },
+      missions: { ...state.missions, future: { ...state.missions.future, completed: true, score: localScore } },
       unlockedTags: [...state.unlockedTags, ...newlyUnlocked],
       justUnlockedCardIds: [
         ...state.justUnlockedCardIds,
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
+      localMissionScores: { ...state.localMissionScores, future: localScore },
     }));
-    reportProgressFor("future", s.missions.future.answer);
+    if (s.leaderboardMode === "cloud") {
+      const result = await reportProgressFor("future", s.missions.future.answer);
+      if (result) {
+        set((state) => ({
+          missions: { ...state.missions, future: { ...state.missions.future, score: result.missionScore } },
+        }));
+      }
+    }
   },
 
   missionTimerStartedAt: null,
