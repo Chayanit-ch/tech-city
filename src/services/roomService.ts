@@ -1,16 +1,26 @@
 import { getDb } from "./firebase";
+import type { Avatar, RoomPlayerRecord, RoomStatusId } from "../types";
+import { DEFAULT_AVATAR } from "../data/avatarPresets";
 
-export interface RoomStatus {
+export interface RoomStatusInfo {
   name: string;
-  status: "open" | "closed";
+  status: RoomStatusId;
+  allowLateJoin: boolean;
+  startedAt: number | null;
 }
 
-export function subscribeRoomStatus(roomCode: string, callback: (status: RoomStatus | null) => void): () => void {
+/** `error: true` means the realtime listener itself failed — show a
+ *  reconnecting banner, never silently substitute local/empty data. */
+export function subscribeRoomStatus(
+  roomCode: string,
+  callback: (status: RoomStatusInfo | null, error?: boolean) => void
+): () => void {
   let unsub: (() => void) | null = null;
   let cancelled = false;
   getDb().then(async (db) => {
-    if (cancelled || !db) {
-      callback(null);
+    if (cancelled) return;
+    if (!db) {
+      callback(null, true);
       return;
     }
     const { doc, onSnapshot } = await import("firebase/firestore");
@@ -18,10 +28,20 @@ export function subscribeRoomStatus(roomCode: string, callback: (status: RoomSta
       doc(db, "rooms", roomCode),
       (snap) => {
         if (!snap.exists()) return callback(null);
-        const data = snap.data() as { name?: string; status?: string };
-        callback({ name: data.name ?? roomCode, status: data.status === "closed" ? "closed" : "open" });
+        const data = snap.data() as {
+          name?: string;
+          status?: RoomStatusId;
+          allowLateJoin?: boolean;
+          startedAt?: number | null;
+        };
+        callback({
+          name: data.name ?? roomCode,
+          status: data.status ?? "lobby",
+          allowLateJoin: Boolean(data.allowLateJoin),
+          startedAt: data.startedAt ?? null,
+        });
       },
-      () => callback(null)
+      () => callback(null, true)
     );
   });
   return () => {
@@ -30,35 +50,70 @@ export function subscribeRoomStatus(roomCode: string, callback: (status: RoomSta
   };
 }
 
-export interface RoomStats {
-  count: number;
-  average: number;
-  highest: number;
+function toAvatar(raw: unknown): Avatar {
+  const a = (raw ?? {}) as Partial<Avatar>;
+  return {
+    skinTone: a.skinTone ?? DEFAULT_AVATAR.skinTone,
+    shirtColor: a.shirtColor ?? DEFAULT_AVATAR.shirtColor,
+    hairStyle: a.hairStyle ?? DEFAULT_AVATAR.hairStyle,
+    hairColor: a.hairColor ?? DEFAULT_AVATAR.hairColor,
+    accessory: a.accessory ?? DEFAULT_AVATAR.accessory,
+  };
 }
 
-export function subscribeRoomStats(roomCode: string, callback: (stats: RoomStats) => void): () => void {
+export function subscribeRoomPlayers(
+  roomCode: string,
+  callback: (players: RoomPlayerRecord[], error?: boolean) => void
+): () => void {
   let unsub: (() => void) | null = null;
   let cancelled = false;
   getDb().then(async (db) => {
-    if (cancelled || !db) {
-      callback({ count: 0, average: 0, highest: 0 });
+    if (cancelled) return;
+    if (!db) {
+      callback([], true);
       return;
     }
     const { collection, onSnapshot } = await import("firebase/firestore");
     unsub = onSnapshot(
-      collection(db, "rooms", roomCode, "scores"),
+      collection(db, "rooms", roomCode, "players"),
       (snap) => {
-        const scores = snap.docs.map((d) => Number((d.data() as { totalScore?: number }).totalScore ?? 0));
-        const count = scores.length;
-        const average = count > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / count) : 0;
-        const highest = count > 0 ? Math.max(...scores) : 0;
-        callback({ count, average, highest });
+        const players: RoomPlayerRecord[] = snap.docs.map((d) => {
+          const data = d.data() as Partial<RoomPlayerRecord>;
+          return {
+            id: d.id,
+            nickname: data.nickname ?? "?",
+            avatar: toAvatar(data.avatar),
+            state: data.state ?? "lobby",
+            missionsDone: Number(data.missionsDone ?? 0),
+            liveScore: Number(data.liveScore ?? 0),
+            bestScore: Number(data.bestScore ?? 0),
+            bestTimeSec: Number(data.bestTimeSec ?? 0),
+            bestMissionScores: data.bestMissionScores,
+            runs: Number(data.runs ?? 0),
+            joinedAt: Number(data.joinedAt ?? 0),
+            lastSeen: Number(data.lastSeen ?? 0),
+          };
+        });
+        players.sort((a, b) => a.joinedAt - b.joinedAt);
+        callback(players);
       },
-      () => callback({ count: 0, average: 0, highest: 0 })
+      () => callback([], true)
     );
   });
   return () => {
     cancelled = true;
     unsub?.();
   };
+}
+
+export const ONLINE_THRESHOLD_MS = 60_000;
+
+export function isPlayerOnline(player: RoomPlayerRecord): boolean {
+  return Date.now() - player.lastSeen < ONLINE_THRESHOLD_MS;
+}
+
+export function rankedPlayers(players: RoomPlayerRecord[]): RoomPlayerRecord[] {
+  return [...players]
+    .filter((p) => p.runs > 0)
+    .sort((a, b) => b.bestScore - a.bestScore || a.bestTimeSec - b.bestTimeSec);
 }

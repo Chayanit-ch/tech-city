@@ -1,20 +1,28 @@
 /**
- * Simulates a classroom's worth of players hitting the real /api/start and
- * /api/submit endpoints, so you can test the /screen projector view and the
- * /host dashboard before class without 30 actual phones.
+ * Simulates a classroom's worth of players hitting the real room API
+ * (join -> start -> progress x4 -> submit), so you can test the /screen
+ * projector view and the /host dashboard before class without 30 actual
+ * phones.
  *
  * Usage:
  *   npx tsx scripts/simulate-players.ts --url=https://your-site.vercel.app --room=TC7K --count=30
  *
- * Requires a room that already exists and is open (create one first via /host).
+ * By default the script joins all bots into the lobby, then waits for you to
+ * press "เริ่มเกม" on /host yourself (so you can watch the avatar wall fill
+ * in on /screen first). Pass --pin=<ADMIN_PIN> to also auto-start the room
+ * once everyone has joined, for a fully unattended run.
+ *
+ * Requires a room that already exists (create one first via /host).
  */
 import { pickRun } from "../src/systems/pickRun";
-import type { BuildingType, DetectiveAnswer, FutureAnswer, PlannerAnswer, PuzzleAnswer, RunContent } from "../src/types";
+import { randomAvatar } from "../src/data/avatarPresets";
+import type { BuildingType, DetectiveAnswer, FutureAnswer, MissionId, PlannerAnswer, PuzzleAnswer, RunContent } from "../src/types";
 
 interface Args {
   url: string;
   room: string;
   count: number;
+  pin?: string;
 }
 
 function parseArgs(): Args {
@@ -31,7 +39,7 @@ function parseArgs(): Args {
     console.error("Missing --room=XXXX (create a room first via /host)");
     process.exit(1);
   }
-  return { url: url.replace(/\/$/, ""), room, count };
+  return { url: url.replace(/\/$/, ""), room, count, pin: args.pin };
 }
 
 const SKILL_TIERS = ["ace", "average", "weak"] as const;
@@ -91,57 +99,134 @@ function simulateFuture(run: RunContent, tier: SkillTier): FutureAnswer {
   return { planId: plan.id, safeguardIds };
 }
 
-async function simulateOnePlayer(baseUrl: string, roomCode: string, index: number) {
-  const nickname = `Bot${String(index + 1).padStart(2, "0")}`;
-  const tier = pickTier();
+async function postJson<T>(baseUrl: string, path: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) return { ok: false, error: data.error ?? `${res.status}` };
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
-  const startRes = await fetch(`${baseUrl}/api/start`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ roomCode, nickname }),
+async function joinOnePlayer(baseUrl: string, roomCode: string, index: number) {
+  const nickname = `Bot${String(index + 1).padStart(2, "0")}`;
+  const res = await postJson<{ playerId: string; playerToken: string; nickname: string }>(baseUrl, "/api/join", {
+    roomCode,
+    nickname,
+    avatar: randomAvatar(),
   });
+  if (!res.ok) {
+    console.warn(`[${nickname}] join failed: ${res.error}`);
+    return null;
+  }
+  console.log(`[${res.data.nickname}] joined lobby (id=${res.data.playerId})`);
+  return { nickname: res.data.nickname, playerId: res.data.playerId, token: res.data.playerToken, tier: pickTier() };
+}
+
+async function playOnePlayer(baseUrl: string, roomCode: string, player: { nickname: string; playerId: string; token: string; tier: SkillTier }) {
+  const { nickname, playerId, token, tier } = player;
+
+  const startRes = await postJson<{ sessionId: string; seed: number }>(baseUrl, "/api/start", { roomCode, playerId, token });
   if (!startRes.ok) {
-    const err = (await startRes.json().catch(() => ({}))) as { error?: string };
-    console.warn(`[${nickname}] start failed: ${startRes.status} ${err.error ?? ""}`);
+    console.warn(`[${nickname}] start failed: ${startRes.error}`);
     return;
   }
-  const { sessionId, seed } = (await startRes.json()) as { sessionId: string; seed: number };
+  const { sessionId, seed } = startRes.data;
   const run = pickRun(seed);
 
-  const answers = {
+  const missionAnswers: Record<MissionId, unknown> = {
     planner: simulatePlanner(run, tier),
     puzzle: simulatePuzzle(run, tier),
     detective: simulateDetective(run, tier),
     future: simulateFuture(run, tier),
   };
-  const missionTimeSec = Math.round(90 + Math.random() * 150);
 
-  // pretend to spend some wall-clock time playing, so the server's plausibility check passes
+  // Report missions one at a time with a short pause between, so the
+  // projector's live per-mission progress dots visibly fill in over time
+  // instead of jumping straight to "done" — mirrors a real playthrough.
+  for (const missionId of ["planner", "puzzle", "detective", "future"] as MissionId[]) {
+    await new Promise((r) => setTimeout(r, 400 + Math.random() * 600));
+    const progRes = await postJson(baseUrl, "/api/progress", {
+      roomCode,
+      playerId,
+      token,
+      sessionId,
+      missionId,
+      answer: missionAnswers[missionId],
+    });
+    if (!progRes.ok) {
+      console.warn(`[${nickname}] progress(${missionId}) failed: ${progRes.error}`);
+    }
+  }
+
+  const missionTimeSec = Math.round(90 + Math.random() * 150);
+  // pretend to spend a bit more wall-clock time, so the server's plausibility check passes
   await new Promise((r) => setTimeout(r, 1200 + Math.random() * 800));
 
-  const submitRes = await fetch(`${baseUrl}/api/submit`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ roomCode, sessionId, answers, missionTimeSec }),
+  const submitRes = await postJson<{ totalScore: number; rank: number | null }>(baseUrl, "/api/submit", {
+    roomCode,
+    playerId,
+    token,
+    sessionId,
+    missionTimeSec,
   });
   if (!submitRes.ok) {
-    const err = (await submitRes.json().catch(() => ({}))) as { error?: string };
-    console.warn(`[${nickname}] submit failed: ${submitRes.status} ${err.error ?? ""}`);
+    console.warn(`[${nickname}] submit failed: ${submitRes.error}`);
     return;
   }
-  const result = (await submitRes.json()) as { totalScore: number; rank: number | null };
-  console.log(`[${nickname}] (${tier}) score=${result.totalScore} rank=${result.rank}`);
+  console.log(`[${nickname}] (${tier}) score=${submitRes.data.totalScore} rank=${submitRes.data.rank}`);
+}
+
+async function waitForRoomPlaying(baseUrl: string, roomCode: string) {
+  console.log(`Waiting for the room to start — press "เริ่มเกม" on /host (polling /api/join-check)...`);
+  for (;;) {
+    const res = await postJson<{ exists: boolean; status?: string }>(baseUrl, "/api/join-check", { roomCode });
+    if (res.ok && res.data.status === "playing") return;
+    if (res.ok && (res.data.status === "closed" || res.data.status === "ended")) {
+      console.error(`Room ${roomCode} is ${res.data.status}, aborting.`);
+      process.exit(1);
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 async function main() {
-  const { url, room, count } = parseArgs();
-  console.log(`Simulating ${count} players in room ${room} against ${url}...`);
+  const { url, room, count, pin } = parseArgs();
+  console.log(`Simulating ${count} players joining room ${room} against ${url}...`);
+
+  const joined: NonNullable<Awaited<ReturnType<typeof joinOnePlayer>>>[] = [];
   for (let i = 0; i < count; i++) {
     // sequential on purpose: keeps server load gentle and logs readable
     // eslint-disable-next-line no-await-in-loop
-    await simulateOnePlayer(url, room, i);
+    const player = await joinOnePlayer(url, room, i);
+    if (player) joined.push(player);
   }
-  console.log("Done. Open /screen?room=" + room + " to see the live leaderboard.");
+  console.log(`Joined ${joined.length}/${count}. Open /screen?room=${room} to see the lobby avatar wall.`);
+
+  if (pin) {
+    const startRes = await postJson(url, "/api/admin", { pin, action: "startGame", roomCode: room });
+    if (!startRes.ok) {
+      console.error(`Auto-start failed: ${startRes.error}`);
+      process.exit(1);
+    }
+    console.log("Auto-started the room via /api/admin.");
+  } else {
+    await waitForRoomPlaying(url, room);
+  }
+
+  console.log("Room is playing — simulating missions...");
+  for (const player of joined) {
+    // eslint-disable-next-line no-await-in-loop
+    await playOnePlayer(url, room, player);
+  }
+
+  console.log("Done. Open /screen?room=" + room + " to see the final leaderboard.");
 }
 
 main().catch((err) => {

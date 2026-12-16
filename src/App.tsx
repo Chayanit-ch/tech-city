@@ -1,6 +1,8 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import { useGameStore } from "./store/gameStore";
+import { sendHeartbeat } from "./services/roomApi";
 import LandingScreen from "./components/ui/LandingScreen";
+import LobbyScreen from "./components/ui/LobbyScreen";
 import TutorialScreen from "./components/ui/TutorialScreen";
 import GameScreen from "./scenes/GameScreen";
 import ResultScreen from "./components/ui/ResultScreen";
@@ -11,19 +13,53 @@ import CodexScreen from "./components/ui/CodexScreen";
 const HostPage = lazy(() => import("./pages/HostPage"));
 const ScreenPage = lazy(() => import("./pages/ScreenPage"));
 
+const HEARTBEAT_INTERVAL_MS = 25_000;
+
+function RoomHeartbeat() {
+  const roomCode = useGameStore((s) => s.roomCode);
+  const playerId = useGameStore((s) => s.playerId);
+  const playerToken = useGameStore((s) => s.playerToken);
+  const screen = useGameStore((s) => s.screen);
+
+  useEffect(() => {
+    if (!roomCode || !playerId || !playerToken) return;
+    if (screen !== "lobby" && screen !== "game") return;
+    const tick = () => void sendHeartbeat(roomCode, playerId, playerToken);
+    tick();
+    const t = setInterval(tick, HEARTBEAT_INTERVAL_MS);
+    return () => clearInterval(t);
+  }, [roomCode, playerId, playerToken, screen]);
+
+  return null;
+}
+
 function App() {
   const screen = useGameStore((s) => s.screen);
   const setScreen = useGameStore((s) => s.setScreen);
   const setRoomCode = useGameStore((s) => s.setRoomCode);
+  const restoreRoomSession = useGameStore((s) => s.restoreRoomSession);
   const hasRun = useGameStore((s) => s.runContent !== null);
   const path = window.location.pathname;
+  const didInit = useRef(false);
 
   useEffect(() => {
+    if (didInit.current) return;
+    didInit.current = true;
     if (window.location.hash === "#admin") setScreen("admin");
     const params = new URLSearchParams(window.location.search);
     const room = params.get("room");
-    if (room) setRoomCode(room.trim().toUpperCase());
-  }, [setScreen, setRoomCode]);
+
+    const hadStoredSession = Boolean(useGameStore.getState().playerId);
+    restoreRoomSession();
+    if (useGameStore.getState().playerId && !hadStoredSession) {
+      // A previous join was restored from this tab's sessionStorage — go
+      // straight back to the lobby instead of making them join again.
+      setScreen("lobby");
+    } else if (room) {
+      setRoomCode(room.trim().toUpperCase());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (path === "/host") {
     return (
@@ -42,7 +78,9 @@ function App() {
 
   return (
     <div className="w-full h-full relative overflow-hidden select-none">
+      <RoomHeartbeat />
       {screen === "landing" && <LandingScreen />}
+      {screen === "lobby" && <LobbyScreen />}
       {screen === "tutorial" && <TutorialScreen />}
       {(screen === "game" || screen === "result" || (screen === "leaderboard" && hasRun)) && <GameScreen />}
       {screen === "result" && <ResultScreen />}

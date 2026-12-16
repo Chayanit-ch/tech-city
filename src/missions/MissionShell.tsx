@@ -14,8 +14,8 @@ export default function MissionShell({
   const setActiveMission = useGameStore((s) => s.setActiveMission);
   const muted = useGameStore((s) => s.muted);
   return (
-    <div className="absolute inset-0 z-30 bg-[#0b1226]/90 backdrop-blur-md flex flex-col overflow-y-auto">
-      <div className="flex items-center gap-3 px-4 sm:px-6 py-4 sticky top-0 bg-[#0b1226]/70 backdrop-blur-sm z-10">
+    <div className="absolute inset-0 z-30 bg-[#0b1226]/98 flex flex-col overflow-y-auto">
+      <div className="flex items-center gap-3 px-4 sm:px-6 py-4 sticky top-0 bg-[#0b1226] z-10">
         <button
           onClick={() => {
             playSfx("click", muted);

@@ -31,7 +31,7 @@ export default function MissionIntro({ missionId, icon: Icon, title, line, onDon
   if (alreadySeen) return null;
 
   return (
-    <div className="absolute inset-0 z-40 bg-[#0b1226]/95 backdrop-blur-md flex flex-col items-center justify-center px-6 text-center animate-fadeIn">
+    <div className="absolute inset-0 z-40 bg-[#0b1226]/98 flex flex-col items-center justify-center px-6 text-center animate-fadeIn">
       <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#39C6D8] to-[#8875E8] flex items-center justify-center mb-4 animate-floatUp">
         <Icon size={28} />
       </div>

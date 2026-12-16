@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Clock, Users, AlertCircle } from "lucide-react";
+import { useGameStore } from "../../store/gameStore";
+import { subscribeRoomPlayers, subscribeRoomStatus } from "../../services/roomService";
+import { updateProfile } from "../../services/roomApi";
+import AvatarCustomizer from "./AvatarCustomizer";
+import AvatarBadge from "./AvatarBadge";
+import { playSfx } from "../../utils/audio";
+import type { RoomPlayerRecord, RoomStatusId } from "../../types";
+
+export default function LobbyScreen() {
+  const roomCode = useGameStore((s) => s.roomCode);
+  const nickname = useGameStore((s) => s.nickname);
+  const playerId = useGameStore((s) => s.playerId);
+  const playerToken = useGameStore((s) => s.playerToken);
+  const setScreen = useGameStore((s) => s.setScreen);
+  const leaveRoom = useGameStore((s) => s.leaveRoom);
+  const avatar = useGameStore((s) => s.avatar);
+  const setAvatar = useGameStore((s) => s.setAvatar);
+  const startRoomGame = useGameStore((s) => s.startRoomGame);
+  const muted = useGameStore((s) => s.muted);
+
+  const [players, setPlayers] = useState<RoomPlayerRecord[]>([]);
+  const [roomName, setRoomName] = useState<string | null>(null);
+  const [status, setStatus] = useState<RoomStatusId | null>(null);
+  const [connError, setConnError] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const countdownStarted = useRef(false);
+
+  useEffect(() => {
+    if (!roomCode) return;
+    const unsub1 = subscribeRoomPlayers(roomCode, (p, error) => {
+      setPlayers(p);
+      setConnError(Boolean(error));
+    });
+    const unsub2 = subscribeRoomStatus(roomCode, (info, error) => {
+      setStatus(info?.status ?? null);
+      setRoomName(info?.name ?? null);
+      setConnError((prev) => prev || Boolean(error));
+    });
+    return () => {
+      unsub1();
+      unsub2();
+    };
+  }, [roomCode]);
+
+  useEffect(() => {
+    if (status === "playing" && !countdownStarted.current) {
+      countdownStarted.current = true;
+      setCountdown(3);
+    }
+  }, [status]);
+
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) {
+      playSfx("complete", muted);
+      void startRoomGame().then((ok) => {
+        if (ok) setScreen("game");
+      });
+      return;
+    }
+    playSfx("click", muted);
+    const t = setTimeout(() => setCountdown((c) => (c !== null ? c - 1 : null)), 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdown]);
+
+  const handleAvatarChange = (next: typeof avatar) => {
+    setAvatar(next);
+    if (roomCode && playerId && playerToken) {
+      void updateProfile(roomCode, playerId, playerToken, next);
+    }
+  };
+
+  const handleLeave = () => {
+    playSfx("click", muted);
+    leaveRoom();
+    setScreen("landing");
+  };
+
+  if (!roomCode) {
+    setScreen("landing");
+    return null;
+  }
+
+  return (
+    <div className="w-full h-full bg-gradient-to-b from-[#101B35] to-[#16224a] flex flex-col items-center px-4 py-8 overflow-y-auto relative">
+      {countdown !== null && (
+        <div className="absolute inset-0 z-20 bg-[#0b1226]/90 flex items-center justify-center">
+          <p className="text-9xl font-extrabold text-[#F5C76B] animate-popIn" key={countdown}>
+            {countdown > 0 ? countdown : "ไป!"}
+          </p>
+        </div>
+      )}
+
+      <div className="w-full max-w-md flex items-center gap-3 mb-4">
+        <button
+          onClick={handleLeave}
+          className="w-10 h-10 rounded-full glass-panel flex items-center justify-center hover:bg-white/10 shrink-0"
+        >
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h2 className="text-lg font-bold">ห้องรอเริ่มเกม</h2>
+          <p className="text-xs text-white/50">{roomName ? `${roomName} (${roomCode})` : roomCode}</p>
+        </div>
+      </div>
+
+      {connError && (
+        <div className="w-full max-w-md mb-3 rounded-lg px-3 py-2 text-xs flex items-center gap-2 bg-red-500/15 text-red-200 animate-pulse">
+          <AlertCircle size={14} /> กำลังเชื่อมต่อใหม่...
+        </div>
+      )}
+
+      <div className="w-full max-w-md flex items-center gap-2 text-white/60 text-sm mb-4">
+        <Clock size={16} className="animate-pulse" />
+        รอแอดมินกดเริ่มเกม...
+      </div>
+
+      <div className="w-full max-w-md glass-panel rounded-2xl p-4 mb-6">
+        <p className="text-xs font-semibold text-white/60 mb-3">แต่งตัวละครของคุณ</p>
+        <AvatarCustomizer avatar={avatar} onChange={handleAvatarChange} />
+      </div>
+
+      <div className="w-full max-w-md flex-1">
+        <div className="flex items-center gap-2 mb-2 text-white/70">
+          <Users size={16} />
+          <p className="text-sm font-semibold">ผู้เล่นในห้อง ({players.length})</p>
+        </div>
+        <div className="grid grid-cols-4 sm:grid-cols-5 gap-3 pb-8">
+          {players.length === 0 && (
+            <p className="col-span-full text-white/30 text-sm text-center py-6">กำลังรอผู้เล่นเข้าร่วม...</p>
+          )}
+          {players.map((p, i) => (
+            <div
+              key={p.id}
+              className={`flex flex-col items-center gap-1 animate-popIn ${p.nickname === nickname ? "scale-105" : ""}`}
+              style={{ animationDelay: `${Math.min(i, 10) * 0.04}s` }}
+            >
+              <div className={p.nickname === nickname ? "ring-2 ring-[#39C6D8] rounded-full" : ""}>
+                <AvatarBadge avatar={p.avatar} size={52} />
+              </div>
+              <span className="text-[11px] text-white/70 truncate max-w-[64px] text-center">{p.nickname}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

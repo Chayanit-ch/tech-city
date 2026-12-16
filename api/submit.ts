@@ -1,15 +1,10 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { getAdminDb, isServerFirebaseConfigured } from "./_lib/firebaseAdmin.js";
-import { validateRoomCode, normalizeRoomCode, nicknameKey } from "../src/systems/validation.js";
+import { verifyPlayerToken } from "./_lib/tokenAuth.js";
+import { validateRoomCode, normalizeRoomCode } from "../src/systems/validation.js";
 import { pickRun } from "../src/systems/pickRun.js";
-import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle, totalScore } from "../src/systems/scoring.js";
-import type {
-  DetectiveAnswer,
-  FutureAnswer,
-  MissionState,
-  PlannerAnswer,
-  PuzzleAnswer,
-} from "../src/types";
+import { scoreDetective, scoreFuture, scorePlanner, scorePuzzle } from "../src/systems/scoring.js";
+import type { DetectiveAnswer, FutureAnswer, PlannerAnswer, PuzzleAnswer } from "../src/types/index.js";
 
 const MIN_WALL_MS = 60_000; // a full run can't plausibly finish in under a minute
 const MAX_WALL_MS = 20 * 60_000; // or sit open for more than 20 minutes
@@ -19,33 +14,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!isServerFirebaseConfigured) return res.status(503).json({ error: "cloud leaderboard not configured" });
 
   const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body ?? {};
-  const { roomCode, sessionId, answers, missionTimeSec } = body as {
+  const { roomCode, playerId, token, sessionId, missionTimeSec } = body as {
     roomCode?: string;
+    playerId?: string;
+    token?: string;
     sessionId?: string;
-    answers?: {
-      planner?: PlannerAnswer;
-      puzzle?: PuzzleAnswer;
-      detective?: DetectiveAnswer;
-      future?: FutureAnswer;
-    };
     missionTimeSec?: number;
   };
 
   if (typeof roomCode !== "string" || !validateRoomCode(roomCode)) {
     return res.status(400).json({ error: "รหัสห้องไม่ถูกต้อง" });
   }
-  if (typeof sessionId !== "string" || !sessionId) {
-    return res.status(400).json({ error: "เซสชันไม่ถูกต้อง" });
-  }
+  if (typeof playerId !== "string" || !playerId) return res.status(400).json({ error: "ไม่พบผู้เล่น" });
+  if (typeof sessionId !== "string" || !sessionId) return res.status(400).json({ error: "เซสชันไม่ถูกต้อง" });
 
   const db = getAdminDb()!;
   const code = normalizeRoomCode(roomCode);
+  const ok = await verifyPlayerToken(db, code, playerId, String(token ?? ""));
+  if (!ok) return res.status(401).json({ error: "เซสชันไม่ถูกต้อง" });
+
   const roomRef = db.collection("rooms").doc(code);
   const sessionRef = roomRef.collection("sessions").doc(sessionId);
   const sessionSnap = await sessionRef.get();
   if (!sessionSnap.exists) return res.status(404).json({ error: "ไม่พบเซสชันนี้" });
 
-  const session = sessionSnap.data() as { nickname: string; seed: number; startedAt: number; submitted: boolean };
+  const session = sessionSnap.data() as {
+    playerId: string;
+    seed: number;
+    startedAt: number;
+    submitted: boolean;
+    missionAnswers?: Record<string, unknown>;
+  };
+  if (session.playerId !== playerId) return res.status(403).json({ error: "เซสชันไม่ตรงกับผู้เล่น" });
   if (session.submitted) return res.status(409).json({ error: "ส่งคะแนนไปแล้ว" });
 
   const wallMs = Date.now() - session.startedAt;
@@ -54,56 +54,49 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const run = pickRun(session.seed);
+  const answers = session.missionAnswers ?? {};
 
   const missionScores = {
-    planner: scorePlanner(run.cityBrief, answers?.planner ?? { builtTypes: [] }),
-    puzzle: scorePuzzle(answers?.puzzle ?? { matches: {} }),
+    planner: scorePlanner(run.cityBrief, (answers.planner as PlannerAnswer) ?? { builtTypes: [] }),
+    puzzle: scorePuzzle((answers.puzzle as PuzzleAnswer) ?? { matches: {} }),
     detective: scoreDetective(
       run.crisisCase,
-      answers?.detective ?? { irrelevantClueId: null, causeId: null, solutionId: null }
+      (answers.detective as DetectiveAnswer) ?? { irrelevantClueId: null, causeId: null, solutionId: null }
     ),
-    future: scoreFuture(run.dilemma, answers?.future ?? { planId: null, safeguardIds: [] }),
+    future: scoreFuture(run.dilemma, (answers.future as FutureAnswer) ?? { planId: null, safeguardIds: [] }),
   };
-
-  const asMissionState: MissionState = {
-    planner: { completed: true, score: missionScores.planner, answer: { builtTypes: [] }, timeSec: 0 },
-    puzzle: { completed: true, score: missionScores.puzzle, answer: { matches: {} }, timeSec: 0 },
-    detective: {
-      completed: true,
-      score: missionScores.detective,
-      answer: { irrelevantClueId: null, causeId: null, solutionId: null },
-      timeSec: 0,
-    },
-    future: { completed: true, score: missionScores.future, answer: { planId: null, safeguardIds: [] }, timeSec: 0 },
-  };
-  const total = totalScore(asMissionState);
+  const total = missionScores.planner + missionScores.puzzle + missionScores.detective + missionScores.future;
   const safeMissionTimeSec = Math.max(1, Math.min(1200, Number(missionTimeSec) || 0));
 
   await sessionRef.update({ submitted: true });
 
-  const key = nicknameKey(session.nickname);
-  const scoreRef = roomRef.collection("scores").doc(key);
-
+  const playerRef = roomRef.collection("players").doc(playerId);
   await db.runTransaction(async (tx) => {
-    const existing = await tx.get(scoreRef);
-    const prevRuns = existing.exists ? (existing.data()!.runs as number) ?? 0 : 0;
-    const runs = prevRuns + 1;
-    if (!existing.exists || total > (existing.data()!.totalScore as number)) {
-      tx.set(scoreRef, {
-        nickname: session.nickname,
-        totalScore: total,
-        missionScores,
-        missionTimeSec: safeMissionTimeSec,
+    const snap = await tx.get(playerRef);
+    const prev = snap.data() as { bestScore?: number; runs?: number } | undefined;
+    const runs = (prev?.runs ?? 0) + 1;
+    const isBest = !prev?.bestScore || total > prev.bestScore;
+    tx.set(
+      playerRef,
+      {
+        state: "finished",
+        liveScore: total,
+        missionsDone: 4,
         runs,
-        updatedAt: Date.now(),
-      });
-    } else {
-      tx.update(scoreRef, { runs });
-    }
+        lastSeen: Date.now(),
+        ...(isBest ? { bestScore: total, bestTimeSec: safeMissionTimeSec, bestMissionScores: missionScores } : {}),
+      },
+      { merge: true }
+    );
   });
 
-  const allScoresSnap = await roomRef.collection("scores").orderBy("totalScore", "desc").get();
-  const rankIdx = allScoresSnap.docs.findIndex((d) => d.id === key);
+  const playersSnap = await roomRef.collection("players").orderBy("bestScore", "desc").get();
+  const rankIdx = playersSnap.docs.findIndex((d) => d.id === playerId);
 
-  return res.status(200).json({ totalScore: total, missionScores, rank: rankIdx === -1 ? null : rankIdx + 1 });
+  return res.status(200).json({
+    totalScore: total,
+    missionScores,
+    rank: rankIdx === -1 ? null : rankIdx + 1,
+    total: playersSnap.size,
+  });
 }

@@ -83,6 +83,10 @@ export default function GameScreen() {
           camera={{ fov: 30, near: 1, far: 250 }}
           dpr={lowPerfMode ? 1.25 : 1.5}
           gl={{ preserveDrawingBuffer: true, antialias: !lowPerfMode }}
+          // A mission overlay or the pause menu fully covers the 3D view, so
+          // stop rendering it entirely instead of wasting battery/GPU on a
+          // city nobody can see behind a full-screen panel.
+          frameloop={activeMission || paused ? "never" : "always"}
         >
           <PerformanceMonitor onDecline={() => setLowPerfMode(true)} />
           <Suspense fallback={null}>

@@ -1,11 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Crown, Users } from "lucide-react";
-import { subscribeLeaderboard } from "../services/leaderboardService";
-import { subscribeRoomStats } from "../services/roomService";
-import type { LeaderboardEntry } from "../types";
+import { Crown, Users, AlertCircle, CheckCircle2 } from "lucide-react";
+import { subscribeRoomPlayers, subscribeRoomStatus, isPlayerOnline } from "../services/roomService";
+import AvatarBadge from "../components/ui/AvatarBadge";
+import type { RoomPlayerRecord, RoomStatusId } from "../types";
 
 const medalColors = ["#F5C76B", "#C7CEDA", "#D18A5B"];
+const MISSION_COUNT = 4;
+
+function currentScore(p: RoomPlayerRecord): number {
+  return p.state === "finished" ? p.bestScore : p.liveScore;
+}
+
+function useElapsed(startedAt: number | null) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!startedAt) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [startedAt]);
+  if (!startedAt) return "0:00";
+  const sec = Math.max(0, Math.floor((now - startedAt) / 1000));
+  return `${Math.floor(sec / 60)}:${(sec % 60).toString().padStart(2, "0")}`;
+}
 
 export default function ScreenPage() {
   const roomCode = useMemo(() => {
@@ -13,18 +30,23 @@ export default function ScreenPage() {
     return (params.get("room") || "").trim().toUpperCase();
   }, []);
 
-  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
-  const [playerCount, setPlayerCount] = useState(0);
+  const [players, setPlayers] = useState<RoomPlayerRecord[]>([]);
+  const [status, setStatus] = useState<RoomStatusId | null>(null);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [connError, setConnError] = useState(false);
   const prevRanks = useRef<Record<string, number>>({});
   const [movement, setMovement] = useState<Record<string, "up" | "down" | null>>({});
 
   const joinUrl = `${window.location.origin}/?room=${roomCode}`;
+  const elapsed = useElapsed(startedAt);
 
   useEffect(() => {
     if (!roomCode) return;
-    const unsub1 = subscribeLeaderboard(roomCode, (data) => {
+    const unsub1 = subscribeRoomPlayers(roomCode, (data, error) => {
+      setConnError(Boolean(error));
+      const ranked = [...data].sort((a, b) => currentScore(b) - currentScore(a));
       const moves: Record<string, "up" | "down" | null> = {};
-      data.forEach((entry, idx) => {
+      ranked.forEach((entry, idx) => {
         const prev = prevRanks.current[entry.id];
         if (prev !== undefined) {
           if (idx < prev) moves[entry.id] = "up";
@@ -33,11 +55,15 @@ export default function ScreenPage() {
         prevRanks.current[entry.id] = idx;
       });
       setMovement(moves);
-      setEntries(data);
+      setPlayers(data);
       const t = setTimeout(() => setMovement({}), 1500);
       return () => clearTimeout(t);
-    }, 10);
-    const unsub2 = subscribeRoomStats(roomCode, (stats) => setPlayerCount(stats.count));
+    });
+    const unsub2 = subscribeRoomStatus(roomCode, (info, error) => {
+      setStatus(info?.status ?? null);
+      setStartedAt(info?.startedAt ?? null);
+      setConnError((prev) => prev || Boolean(error));
+    });
     return () => {
       unsub1();
       unsub2();
@@ -52,65 +78,166 @@ export default function ScreenPage() {
     );
   }
 
+  const ranked = [...players].sort((a, b) => currentScore(b) - currentScore(a));
+  const finishedCount = players.filter((p) => p.state === "finished").length;
+
   return (
-    <div className="w-full h-full bg-gradient-to-br from-[#101B35] via-[#16224a] to-[#0b1226] flex p-8 gap-8 overflow-hidden">
-      <div className="w-[340px] shrink-0 flex flex-col items-center gap-5">
-        <div>
-          <p className="text-sm text-white/50 text-center mb-1">สแกนเพื่อเข้าร่วม</p>
-          <div className="bg-white p-4 rounded-2xl">
-            <QRCodeSVG value={joinUrl} size={260} />
+    <div className="w-full h-full bg-gradient-to-br from-[#101B35] via-[#16224a] to-[#0b1226] flex flex-col p-8 overflow-hidden">
+      {connError && (
+        <div className="mb-4 rounded-lg px-4 py-2 text-sm flex items-center gap-2 bg-red-500/15 text-red-200 animate-pulse">
+          <AlertCircle size={16} /> กำลังเชื่อมต่อใหม่...
+        </div>
+      )}
+
+      {status === "lobby" && (
+        <div className="flex-1 flex gap-10 items-center">
+          <div className="w-[320px] shrink-0 flex flex-col items-center gap-5">
+            <p className="text-sm text-white/50">สแกนเพื่อเข้าร่วม</p>
+            <div className="bg-white p-4 rounded-2xl">
+              <QRCodeSVG value={joinUrl} size={240} />
+            </div>
+            <p className="text-6xl font-extrabold tracking-[0.2em] text-[#F5C76B]">{roomCode}</p>
+          </div>
+          <div className="flex-1">
+            <h1 className="text-3xl font-extrabold mb-4 bg-gradient-to-r from-[#39C6D8] to-[#8875E8] bg-clip-text text-transparent">
+              เข้าร่วมแล้ว {players.length} คน
+            </h1>
+            <div className="grid grid-cols-8 gap-4">
+              {players.map((p, i) => (
+                <div
+                  key={p.id}
+                  className="flex flex-col items-center gap-1 animate-popIn"
+                  style={{ animationDelay: `${Math.min(i, 20) * 0.03}s` }}
+                >
+                  <AvatarBadge avatar={p.avatar} size={56} />
+                  <span className="text-xs text-white/70 truncate max-w-[70px]">{p.nickname}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
-        <div className="text-center">
-          <p className="text-sm text-white/50">รหัสห้อง</p>
-          <p className="text-6xl font-extrabold tracking-[0.2em] text-[#F5C76B]">{roomCode}</p>
-        </div>
-        <div className="flex items-center gap-2 px-4 py-2 rounded-full glass-panel">
-          <Users size={18} className="text-[#39C6D8]" />
-          <span className="text-lg font-semibold">{playerCount} คน</span>
-        </div>
-      </div>
+      )}
 
-      <div className="flex-1 flex flex-col min-h-0">
-        <h1 className="text-3xl font-extrabold mb-4 bg-gradient-to-r from-[#39C6D8] to-[#8875E8] bg-clip-text text-transparent">
-          TECH CITY — CITY RANKING
-        </h1>
-        <div className="flex-1 flex flex-col gap-2 overflow-y-auto pr-2">
-          {entries.length === 0 && (
-            <p className="text-white/40 text-xl mt-10 text-center">รอผู้เล่นคนแรก...</p>
-          )}
-          {entries.map((entry, i) => {
-            const isTop3 = i < 3;
-            const move = movement[entry.id];
-            return (
-              <div
-                key={entry.id}
-                className={`rounded-2xl px-6 py-4 flex items-center gap-4 glass-panel transition-all duration-500 ${
-                  move === "up" ? "ring-2 ring-emerald-400" : ""
-                }`}
-              >
-                <div
-                  className="w-12 h-12 rounded-full flex items-center justify-center font-extrabold text-xl shrink-0"
-                  style={{
-                    background: isTop3 ? medalColors[i] : "rgba(255,255,255,0.08)",
-                    color: isTop3 ? "#101B35" : "#fff",
-                  }}
-                >
-                  {isTop3 ? <Crown size={22} /> : i + 1}
+      {status === "playing" && (
+        <div className="flex-1 flex gap-8 min-h-0">
+          <div className="flex-1 flex flex-col min-h-0">
+            <div className="flex items-center justify-between mb-4">
+              <h1 className="text-3xl font-extrabold bg-gradient-to-r from-[#39C6D8] to-[#8875E8] bg-clip-text text-transparent">
+                TECH CITY — LIVE RANKING
+              </h1>
+              <div className="text-xl font-mono text-[#91D9C1]">{elapsed}</div>
+            </div>
+            <div className="flex-1 flex flex-col gap-2 overflow-y-auto pr-2">
+              {ranked.slice(0, 10).map((entry, i) => {
+                const isTop3 = i < 3;
+                const move = movement[entry.id];
+                return (
+                  <div
+                    key={entry.id}
+                    className={`rounded-2xl px-5 py-3 flex items-center gap-4 glass-panel transition-all duration-500 ${
+                      move === "up" ? "ring-2 ring-emerald-400" : ""
+                    }`}
+                  >
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-lg shrink-0"
+                      style={{
+                        background: isTop3 ? medalColors[i] : "rgba(255,255,255,0.08)",
+                        color: isTop3 ? "#101B35" : "#fff",
+                      }}
+                    >
+                      {isTop3 ? <Crown size={18} /> : i + 1}
+                    </div>
+                    <AvatarBadge avatar={entry.avatar} size={36} />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-lg truncate flex items-center gap-2">
+                        {entry.nickname}
+                        {entry.state === "finished" && <CheckCircle2 size={14} className="text-emerald-400" />}
+                      </p>
+                    </div>
+                    <div className="text-3xl font-extrabold text-[#F5C76B] tabular-nums">{currentScore(entry)}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="w-[300px] shrink-0 flex flex-col min-h-0">
+            <div className="glass-panel rounded-xl p-3 mb-3 text-center">
+              <p className="text-2xl font-bold text-[#F5C76B]">
+                {finishedCount} / {players.length}
+              </p>
+              <p className="text-xs text-white/50">จบภารกิจแล้ว</p>
+            </div>
+            <div className="flex-1 overflow-y-auto flex flex-col gap-1.5 pr-1">
+              {players.map((p) => (
+                <div key={p.id} className="glass-panel rounded-lg px-3 py-2 flex items-center gap-2">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isPlayerOnline(p) ? "bg-emerald-400" : "bg-white/20"
+                    }`}
+                  />
+                  <span className="text-xs truncate flex-1">{p.nickname}</span>
+                  <div className="flex gap-0.5 shrink-0">
+                    {Array.from({ length: MISSION_COUNT }).map((_, i) => (
+                      <span
+                        key={i}
+                        className={`w-2 h-2 rounded-full ${
+                          i < p.missionsDone ? "bg-[#39C6D8]" : "bg-white/10"
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-2xl truncate">{entry.nickname}</p>
-                  <p className="text-sm text-white/40">
-                    เวลาภารกิจ {Math.floor(entry.timeSeconds / 60)}:{(entry.timeSeconds % 60).toString().padStart(2, "0")}
-                    {entry.runs && entry.runs > 1 ? ` · เล่น ${entry.runs} รอบ` : ""}
-                  </p>
-                </div>
-                <div className="text-4xl font-extrabold text-[#F5C76B] tabular-nums">{entry.score}</div>
-              </div>
-            );
-          })}
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {status === "ended" && (
+        <div className="flex-1 flex flex-col items-center overflow-y-auto">
+          <h1 className="text-4xl font-extrabold mb-8 bg-gradient-to-r from-[#39C6D8] to-[#F5C76B] bg-clip-text text-transparent">
+            🎉 ผลการแข่งขัน 🎉
+          </h1>
+          <div className="flex items-end gap-6 mb-10">
+            {[1, 0, 2].map((rankIdx) => {
+              const p = ranked[rankIdx];
+              if (!p) return <div key={rankIdx} className="w-32" />;
+              const height = rankIdx === 0 ? 180 : rankIdx === 1 ? 130 : 100;
+              return (
+                <div key={p.id} className="flex flex-col items-center gap-2 animate-popIn">
+                  <AvatarBadge avatar={p.avatar} size={56} />
+                  <p className="font-bold">{p.nickname}</p>
+                  <p className="text-2xl font-extrabold" style={{ color: medalColors[rankIdx] }}>
+                    {currentScore(p)}
+                  </p>
+                  <div
+                    className="w-32 rounded-t-xl flex items-start justify-center pt-2 text-2xl font-extrabold text-[#101B35]"
+                    style={{ height, background: medalColors[rankIdx] }}
+                  >
+                    #{rankIdx + 1}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="w-full max-w-2xl flex flex-col gap-2 pb-8">
+            {ranked.map((p, i) => (
+              <div key={p.id} className="glass-panel rounded-xl px-5 py-2.5 flex items-center gap-3">
+                <span className="w-6 text-center font-bold text-white/60">{i + 1}</span>
+                <AvatarBadge avatar={p.avatar} size={28} />
+                <span className="flex-1 truncate">{p.nickname}</span>
+                <span className="font-bold text-[#F5C76B]">{currentScore(p)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {status === "closed" && (
+        <div className="flex-1 flex items-center justify-center text-white/40 text-xl">
+          <Users size={24} className="mr-2" /> ห้องนี้ปิดแล้ว
+        </div>
+      )}
     </div>
   );
 }

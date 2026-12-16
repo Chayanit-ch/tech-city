@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Crown, Medal, Info } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
-import { subscribeLeaderboard, cloudIntended } from "../../services/leaderboardService";
+import { subscribeRoomPlayers, rankedPlayers } from "../../services/roomService";
+import { getLocalLeaderboard } from "../../services/storageService";
+import { isFirebaseConfigured } from "../../services/firebase";
 import type { LeaderboardEntry } from "../../types";
 import { playSfx } from "../../utils/audio";
 
@@ -14,12 +16,28 @@ export default function LeaderboardScreen() {
   const muted = useGameStore((s) => s.muted);
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [connError, setConnError] = useState(false);
 
-  const isLive = Boolean(roomCode) && cloudIntended;
+  const isLive = Boolean(roomCode) && isFirebaseConfigured;
 
   useEffect(() => {
-    const unsub = subscribeLeaderboard(roomCode, (data) => {
-      setEntries(data);
+    if (!roomCode || !isFirebaseConfigured) {
+      setEntries(getLocalLeaderboard());
+      setLoading(false);
+      return;
+    }
+    const unsub = subscribeRoomPlayers(roomCode, (players, error) => {
+      setConnError(Boolean(error));
+      setEntries(
+        rankedPlayers(players).map((p) => ({
+          id: p.id,
+          nickname: p.nickname,
+          score: p.bestScore,
+          timeSeconds: p.bestTimeSec,
+          createdAt: 0,
+          runs: p.runs,
+        }))
+      );
       setLoading(false);
     });
     return () => unsub();
@@ -45,16 +63,23 @@ export default function LeaderboardScreen() {
         </div>
       </div>
 
-      <div
-        className={`w-full max-w-lg mb-3 rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
-          isLive ? "bg-emerald-500/15 text-emerald-200" : "bg-yellow-500/15 text-yellow-200"
-        }`}
-      >
-        <Info size={14} />
-        {isLive
-          ? "เชื่อมต่อ Cloud Leaderboard แล้ว — อันดับอัปเดตแบบเรียลไทม์จากผู้เล่นทุกคนในห้องนี้"
-          : "โหมดสาธิต: อันดับนี้บันทึกเฉพาะในเบราว์เซอร์นี้เท่านั้น (ยังไม่ได้เชื่อมต่อห้อง/Cloud)"}
-      </div>
+      {connError ? (
+        <div className="w-full max-w-lg mb-3 rounded-lg px-3 py-2 text-xs flex items-center gap-2 bg-red-500/15 text-red-200 animate-pulse">
+          <Info size={14} />
+          กำลังเชื่อมต่อใหม่...
+        </div>
+      ) : (
+        <div
+          className={`w-full max-w-lg mb-3 rounded-lg px-3 py-2 text-xs flex items-center gap-2 ${
+            isLive ? "bg-emerald-500/15 text-emerald-200" : "bg-yellow-500/15 text-yellow-200"
+          }`}
+        >
+          <Info size={14} />
+          {isLive
+            ? "เชื่อมต่อ Cloud Leaderboard แล้ว — อันดับอัปเดตแบบเรียลไทม์จากผู้เล่นทุกคนในห้องนี้"
+            : "โหมดสาธิต: อันดับนี้บันทึกเฉพาะในเบราว์เซอร์นี้เท่านั้น (ยังไม่ได้เชื่อมต่อห้อง/Cloud)"}
+        </div>
+      )}
 
       <div className="w-full max-w-lg flex flex-col gap-2 pb-6">
         {loading && <p className="text-center text-white/40 text-sm mt-10">กำลังโหลดอันดับ...</p>}

@@ -1,6 +1,7 @@
 export type ScreenId =
   | "landing"
   | "tutorial"
+  | "lobby"
   | "game"
   | "result"
   | "leaderboard"
@@ -192,4 +193,45 @@ export interface CityDevelopmentFlags {
   puzzleDone: boolean;
   detectiveDone: boolean;
   futureDone: boolean;
+}
+
+export type SkinTone = "light" | "tan" | "brown" | "dark";
+export type HairStyle = "short" | "bun" | "curly" | "none";
+export type Accessory = "none" | "cap" | "glasses" | "headphones" | "backpack";
+
+export interface Avatar {
+  skinTone: SkinTone;
+  shirtColor: string;
+  hairStyle: HairStyle;
+  hairColor: string;
+  accessory: Accessory;
+}
+
+export type RoomStatusId = "lobby" | "playing" | "ended" | "closed";
+
+export type PlayerState = "lobby" | "playing" | "finished";
+
+export interface RoomPlayerRecord {
+  id: string;
+  nickname: string;
+  avatar: Avatar;
+  state: PlayerState;
+  missionsDone: number;
+  liveScore: number;
+  bestScore: number;
+  bestTimeSec: number;
+  bestMissionScores?: Record<MissionId, number>;
+  runs: number;
+  joinedAt: number;
+  lastSeen: number;
+}
+
+export interface RoomRecord {
+  code: string;
+  name: string;
+  status: RoomStatusId;
+  allowLateJoin: boolean;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
 }

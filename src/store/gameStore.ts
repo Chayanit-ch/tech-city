@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  Avatar,
   BuildingType,
   LeaderboardMode,
   MissionId,
@@ -11,6 +12,7 @@ import { MISSION_ORDER } from "../types";
 import { STARTING_BUDGET, findBuilding } from "../data/buildings";
 import { SMART_PLOTS } from "../townkit";
 import { KNOWLEDGE_CARDS } from "../data/knowledgeCards";
+import { DEFAULT_AVATAR } from "../data/avatarPresets";
 import {
   scoreDetective,
   scoreFuture,
@@ -19,14 +21,30 @@ import {
   totalScore,
 } from "../systems/scoring";
 import { pickRun, toRunContentIds } from "../systems/pickRun";
-import { startSession, submitRun } from "../services/leaderboardService";
+import {
+  joinCheck,
+  joinRoom as apiJoinRoom,
+  startRoomSession,
+  reportProgress,
+  submitRoomRun,
+  type JoinCheckResult,
+} from "../services/roomApi";
 import {
   getLastRunIds,
+  getRoomSession,
+  getSavedAvatar,
+  setSavedAvatar,
   getSeenTutorials,
   getUnlockedTags,
   markTutorialSeen as persistTutorialSeen,
+  addLocalScore,
+  getLocalRank,
   setLastRunIds,
+  setRoomSession,
+  getPendingSubmit,
+  setPendingSubmit,
   unlockTags,
+  type PendingSubmit,
 } from "../services/storageService";
 
 function emptyMissions(): MissionState {
@@ -47,6 +65,27 @@ interface GameStore {
 
   roomCode: string | null;
   setRoomCode: (code: string | null) => void;
+
+  avatar: Avatar;
+  setAvatar: (avatar: Avatar) => void;
+
+  playerId: string | null;
+  playerToken: string | null;
+
+  joinError: string | null;
+  joinBusy: boolean;
+  checkRoomCode: (code: string) => Promise<JoinCheckResult | null>;
+  joinRoomWithProfile: (nickname: string, avatar: Avatar) => Promise<boolean>;
+  restoreRoomSession: () => void;
+  leaveRoom: () => void;
+
+  roomGameStarting: boolean;
+  startRoomGame: () => Promise<boolean>;
+
+  reportMissionProgress: (id: MissionId) => void;
+
+  submitError: string | null;
+  retryPendingSubmit: () => Promise<void>;
 
   muted: boolean;
   toggleMuted: () => void;
@@ -70,7 +109,7 @@ interface GameStore {
 
   nextMissionId: () => MissionId | null;
 
-  startNewRun: () => Promise<void>;
+  startSoloRun: () => void;
 
   toggleBuilding: (type: BuildingType) => void;
   confirmPlanner: () => void;
@@ -99,6 +138,7 @@ interface GameStore {
 
   submitting: boolean;
   finalRank: number | null;
+  finalTotal: number | null;
   finalScore: number | null;
   submitResult: () => Promise<void>;
 
@@ -122,6 +162,12 @@ interface GameStore {
   setCameraFlyTarget: (t: { pos: [number, number, number]; startedAt: number } | null) => void;
 }
 
+function reportProgressFor(missionId: MissionId, answer: unknown) {
+  const s = useGameStore.getState();
+  if (!s.playerId || !s.playerToken || !s.roomCode || !s.sessionId) return;
+  void reportProgress(s.roomCode, s.playerId, s.playerToken, s.sessionId, missionId, answer);
+}
+
 export const useGameStore = create<GameStore>((set, get) => ({
   screen: "landing",
   setScreen: (screen) => set({ screen }),
@@ -131,6 +177,144 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   roomCode: null,
   setRoomCode: (roomCode) => set({ roomCode }),
+
+  avatar: getSavedAvatar() ?? DEFAULT_AVATAR,
+  setAvatar: (avatar) => {
+    setSavedAvatar(avatar);
+    set({ avatar });
+  },
+
+  playerId: null,
+  playerToken: null,
+
+  joinError: null,
+  joinBusy: false,
+
+  checkRoomCode: async (code) => {
+    const result = await joinCheck(code);
+    if (!result.ok) {
+      set({ joinError: result.error });
+      return null;
+    }
+    set({ joinError: null });
+    return result.data;
+  },
+
+  joinRoomWithProfile: async (nickname, avatar) => {
+    const { roomCode } = get();
+    if (!roomCode) {
+      set({ joinError: "ไม่พบรหัสห้อง" });
+      return false;
+    }
+    set({ joinBusy: true, joinError: null });
+    const result = await apiJoinRoom(roomCode, nickname, avatar);
+    set({ joinBusy: false });
+    if (!result.ok) {
+      set({ joinError: result.error });
+      return false;
+    }
+    set({
+      nickname: result.data.nickname,
+      playerId: result.data.playerId,
+      playerToken: result.data.playerToken,
+      leaderboardMode: "cloud",
+    });
+    setRoomSession({
+      roomCode,
+      playerId: result.data.playerId,
+      playerToken: result.data.playerToken,
+      nickname: result.data.nickname,
+    });
+    return true;
+  },
+
+  restoreRoomSession: () => {
+    const saved = getRoomSession();
+    if (!saved) return;
+    set({
+      roomCode: saved.roomCode,
+      playerId: saved.playerId,
+      playerToken: saved.playerToken,
+      nickname: saved.nickname,
+      leaderboardMode: "cloud",
+    });
+  },
+
+  leaveRoom: () => {
+    setRoomSession(null);
+    set({ roomCode: null, playerId: null, playerToken: null, leaderboardMode: "local", joinError: null });
+  },
+
+  roomGameStarting: false,
+  startRoomGame: async () => {
+    const { roomCode, playerId, playerToken } = get();
+    if (!roomCode || !playerId || !playerToken) return false;
+    set({ roomGameStarting: true, joinError: null });
+    const result = await startRoomSession(roomCode, playerId, playerToken);
+    set({ roomGameStarting: false });
+    if (!result.ok) {
+      set({ joinError: result.error });
+      return false;
+    }
+    const { seed, sessionId } = result.data;
+    const exclude = getLastRunIds() ?? undefined;
+    const runContent = pickRun(seed, {
+      cityBriefId: exclude?.cityBriefId,
+      techIds: exclude?.techIds,
+      crisisCaseId: exclude?.crisisCaseId,
+      dilemmaId: exclude?.dilemmaId,
+    });
+    setLastRunIds(toRunContentIds(runContent));
+    set({
+      leaderboardMode: "cloud",
+      seed,
+      sessionId,
+      runContent,
+      missions: emptyMissions(),
+      budget: STARTING_BUDGET,
+      activeMission: null,
+      justUnlockedCardIds: [],
+      missionTimerStartedAt: null,
+      startTime: Date.now(),
+      endTime: null,
+      finalRank: null,
+      finalScore: null,
+      finalTotal: null,
+      submitError: null,
+      paused: false,
+      finaleActive: false,
+    });
+    return true;
+  },
+
+  reportMissionProgress: (id) => {
+    const s = get();
+    const answer = s.missions[id].answer;
+    reportProgressFor(id, answer);
+  },
+
+  submitError: null,
+  retryPendingSubmit: async () => {
+    const pending = getPendingSubmit();
+    if (!pending) return;
+    const result = await submitRoomRun(
+      pending.roomCode,
+      pending.playerId,
+      pending.playerToken,
+      pending.sessionId,
+      pending.missionTimeSec
+    );
+    if (result.ok) {
+      setPendingSubmit(null);
+      set({
+        submitting: false,
+        submitError: null,
+        finalScore: result.data.totalScore,
+        finalRank: result.data.rank,
+        finalTotal: result.data.total,
+      });
+    }
+  },
 
   muted: false,
   toggleMuted: () => set((s) => ({ muted: !s.muted })),
@@ -160,9 +344,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
     return MISSION_ORDER.find((id) => !missions[id].completed) ?? null;
   },
 
-  startNewRun: async () => {
-    const { roomCode, nickname } = get();
-    const { mode, seed, sessionId } = await startSession(roomCode, nickname);
+  startSoloRun: () => {
+    const seed = Math.floor(Math.random() * 2 ** 31);
     const exclude = getLastRunIds() ?? undefined;
     const runContent = pickRun(seed, {
       cityBriefId: exclude?.cityBriefId,
@@ -171,11 +354,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       dilemmaId: exclude?.dilemmaId,
     });
     setLastRunIds(toRunContentIds(runContent));
-
     set({
-      leaderboardMode: mode,
+      leaderboardMode: "local",
       seed,
-      sessionId,
+      sessionId: null,
       runContent,
       missions: emptyMissions(),
       budget: STARTING_BUDGET,
@@ -186,6 +368,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
       endTime: null,
       finalRank: null,
       finalScore: null,
+      finalTotal: null,
+      submitError: null,
       paused: false,
       finaleActive: false,
     });
@@ -234,6 +418,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ? { pos: [flyPos[0], flyPos[1], flyPos[2]] as [number, number, number], startedAt: Date.now() }
         : null,
     }));
+    reportProgressFor("planner", s.missions.planner.answer);
   },
 
   setPuzzleGuess: (techId, applicationId) => {
@@ -274,6 +459,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
     }));
+    reportProgressFor("puzzle", get().missions.puzzle.answer);
   },
 
   setDetectiveIrrelevant: (clueId) =>
@@ -319,6 +505,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
     }));
+    reportProgressFor("detective", s.missions.detective.answer);
   },
 
   setFuturePlan: (planId) =>
@@ -346,6 +533,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         ...KNOWLEDGE_CARDS.filter((c) => newlyUnlocked.includes(c.tag)).map((c) => c.id),
       ],
     }));
+    reportProgressFor("future", s.missions.future.answer);
   },
 
   missionTimerStartedAt: null,
@@ -377,26 +565,53 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
   submitting: false,
   finalRank: null,
+  finalTotal: null,
   finalScore: null,
   submitResult: async () => {
     const s = get();
     if (!s.runContent) return;
-    set({ submitting: true });
-    const result = await submitRun({
-      mode: s.leaderboardMode,
-      roomCode: s.roomCode,
-      sessionId: s.sessionId,
+    set({ submitting: true, submitError: null });
+
+    if (s.leaderboardMode === "cloud" && s.roomCode && s.playerId && s.playerToken && s.sessionId) {
+      const missionTimeSec = s.totalMissionTimeSec();
+      const result = await submitRoomRun(s.roomCode, s.playerId, s.playerToken, s.sessionId, missionTimeSec);
+      if (result.ok) {
+        setPendingSubmit(null);
+        set({
+          submitting: false,
+          finalScore: result.data.totalScore,
+          finalRank: result.data.rank,
+          finalTotal: result.data.total,
+        });
+        return;
+      }
+      // Never silently fall back to local inside a room — queue for retry and surface the error.
+      const pending: PendingSubmit = {
+        roomCode: s.roomCode,
+        playerId: s.playerId,
+        playerToken: s.playerToken,
+        sessionId: s.sessionId,
+        missionTimeSec,
+      };
+      setPendingSubmit(pending);
+      set({ submitting: false, submitError: result.error });
+      return;
+    }
+
+    const total = totalScore(s.missions);
+    const saved = addLocalScore({
       nickname: s.nickname || "ผู้เล่นนิรนาม",
-      run: s.runContent,
-      missions: s.missions,
-      missionTimeSec: s.totalMissionTimeSec(),
+      score: total,
+      timeSeconds: s.totalMissionTimeSec(),
+      missionScores: {
+        planner: s.missions.planner.score,
+        puzzle: s.missions.puzzle.score,
+        detective: s.missions.detective.score,
+        future: s.missions.future.score,
+      },
     });
-    set({
-      submitting: false,
-      finalScore: result.totalScore,
-      finalRank: result.rank,
-      leaderboardMode: result.mode,
-    });
+    const rank = getLocalRank(saved.id);
+    set({ submitting: false, finalScore: total, finalRank: rank, finalTotal: null });
   },
 
   paused: false,

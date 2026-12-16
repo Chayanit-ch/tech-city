@@ -1,9 +1,91 @@
-import type { LeaderboardEntry, MissionId, RunContentIds } from "../types";
+import type { Avatar, LeaderboardEntry, MissionId, RunContentIds } from "../types";
 
 const LEADERBOARD_KEY = "techcity_leaderboard_v2";
 const TUTORIAL_KEY = "techcity_tutorials_seen_v1";
 const CODEX_KEY = "techcity_codex_v1";
 const LAST_RUN_KEY = "techcity_last_run_v1";
+const ROOM_SESSION_KEY = "techcity_room_session_v1";
+const AVATAR_KEY = "techcity_avatar_v1";
+const PENDING_SUBMIT_KEY = "techcity_pending_submit_v1";
+
+function readSessionJSON<T>(key: string, fallback: T): T {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSessionJSON(key: string, value: unknown) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+}
+
+// ---- Room join identity: survives a page refresh so the player rejoins
+//      instead of creating a duplicate entry in the room ----
+
+export interface RoomSessionInfo {
+  roomCode: string;
+  playerId: string;
+  playerToken: string;
+  nickname: string;
+}
+
+export function getRoomSession(): RoomSessionInfo | null {
+  return readSessionJSON<RoomSessionInfo | null>(ROOM_SESSION_KEY, null);
+}
+
+export function setRoomSession(info: RoomSessionInfo | null) {
+  if (info) writeSessionJSON(ROOM_SESSION_KEY, info);
+  else {
+    try {
+      sessionStorage.removeItem(ROOM_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// ---- Avatar persists across sessions so returning players keep their look ----
+
+export function getSavedAvatar(): Avatar | null {
+  return readJSON<Avatar | null>(AVATAR_KEY, null);
+}
+
+export function setSavedAvatar(avatar: Avatar) {
+  writeJSON(AVATAR_KEY, avatar);
+}
+
+// ---- A submit that failed to reach the server is queued here and retried
+//      automatically (e.g. on next app load) until it succeeds ----
+
+export interface PendingSubmit {
+  roomCode: string;
+  playerId: string;
+  playerToken: string;
+  sessionId: string;
+  missionTimeSec: number;
+}
+
+export function getPendingSubmit(): PendingSubmit | null {
+  return readJSON<PendingSubmit | null>(PENDING_SUBMIT_KEY, null);
+}
+
+export function setPendingSubmit(entry: PendingSubmit | null) {
+  if (entry) writeJSON(PENDING_SUBMIT_KEY, entry);
+  else {
+    try {
+      localStorage.removeItem(PENDING_SUBMIT_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
 
 function readJSON<T>(key: string, fallback: T): T {
   try {

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Trophy, RotateCcw, Home, Building2, BookOpen, AlertCircle } from "lucide-react";
+import { Trophy, RotateCcw, Home, Building2, BookOpen, AlertCircle, RefreshCw, Clock } from "lucide-react";
 import { useGameStore } from "../../store/gameStore";
 import { getGrade, MISSION_MAX, TOTAL_MAX, totalScore } from "../../systems/scoring";
 import { KNOWLEDGE_CARDS } from "../../systems/codex";
 import { buildReview } from "../../systems/review";
 import { playSfx } from "../../utils/audio";
+import { subscribeRoomStatus, subscribeRoomPlayers, rankedPlayers } from "../../services/roomService";
+import type { RoomPlayerRecord, RoomStatusId } from "../../types";
 
 const MISSION_LABELS: { key: "planner" | "puzzle" | "detective" | "future"; label: string }[] = [
   { key: "planner", label: "นักวางผังเมือง" },
@@ -20,11 +22,15 @@ export default function ResultScreen() {
   const roomCode = useGameStore((s) => s.roomCode);
   const totalMissionTimeSec = useGameStore((s) => s.totalMissionTimeSec());
   const setScreen = useGameStore((s) => s.setScreen);
-  const startNewRun = useGameStore((s) => s.startNewRun);
+  const startSoloRun = useGameStore((s) => s.startSoloRun);
+  const startRoomGame = useGameStore((s) => s.startRoomGame);
+  const retryPendingSubmit = useGameStore((s) => s.retryPendingSubmit);
   const muted = useGameStore((s) => s.muted);
   const justUnlockedCardIds = useGameStore((s) => s.justUnlockedCardIds);
   const finalScore = useGameStore((s) => s.finalScore);
   const finalRank = useGameStore((s) => s.finalRank);
+  const finalTotal = useGameStore((s) => s.finalTotal);
+  const submitError = useGameStore((s) => s.submitError);
   const leaderboardMode = useGameStore((s) => s.leaderboardMode);
 
   const score = finalScore ?? totalScore(missions);
@@ -32,6 +38,11 @@ export default function ResultScreen() {
   const time = totalMissionTimeSec;
   const [displayScore, setDisplayScore] = useState(0);
   const [restarting, setRestarting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [roomStatus, setRoomStatus] = useState<RoomStatusId | null>(null);
+  const [topPlayers, setTopPlayers] = useState<RoomPlayerRecord[]>([]);
+
+  const isRoomMode = leaderboardMode === "cloud" && Boolean(roomCode);
 
   const learnedThisRun = KNOWLEDGE_CARDS.filter((c) => justUnlockedCardIds.includes(c.id));
   const reviewItems = runContent ? buildReview(runContent, missions) : [];
@@ -49,19 +60,56 @@ export default function ResultScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!isRoomMode || !roomCode) return;
+    const unsub1 = subscribeRoomStatus(roomCode, (status) => setRoomStatus(status?.status ?? null));
+    const unsub2 = subscribeRoomPlayers(roomCode, (players) => setTopPlayers(rankedPlayers(players).slice(0, 5)));
+    return () => {
+      unsub1();
+      unsub2();
+    };
+  }, [isRoomMode, roomCode]);
+
   const mm = Math.floor(time / 60);
   const ss = time % 60;
 
   const handleReplay = async () => {
     playSfx("click", muted);
     setRestarting(true);
-    await startNewRun();
+    if (isRoomMode) await startRoomGame();
+    else startSoloRun();
     setRestarting(false);
     setScreen("game");
   };
 
+  const handleRetrySubmit = async () => {
+    setRetrying(true);
+    await retryPendingSubmit();
+    setRetrying(false);
+  };
+
+  const canReplayInRoom = isRoomMode && roomStatus === "playing";
+  const roomEnded = isRoomMode && (roomStatus === "ended" || roomStatus === "closed");
+
   return (
     <div className="absolute inset-0 z-10 bg-gradient-to-b from-[#101B35] via-[#16224a] to-[#101B35] flex flex-col items-center justify-start px-4 py-8 overflow-y-auto">
+      {submitError && (
+        <div className="w-full max-w-md mb-4 glass-panel rounded-xl px-4 py-3 bg-red-500/15 border border-red-400/30 flex items-center gap-3">
+          <AlertCircle size={18} className="text-red-300 shrink-0" />
+          <div className="flex-1">
+            <p className="text-sm text-red-200 font-medium">ส่งคะแนนไม่สำเร็จ: {submitError}</p>
+            <p className="text-xs text-red-200/60">คะแนนของคุณถูกเก็บไว้แล้ว ลองส่งใหม่ได้</p>
+          </div>
+          <button
+            onClick={handleRetrySubmit}
+            disabled={retrying}
+            className="shrink-0 px-3 py-2 rounded-lg bg-red-400/20 hover:bg-red-400/30 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={retrying ? "animate-spin" : ""} /> ลองใหม่
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col items-center animate-popIn">
         <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#F5C76B] to-[#39C6D8] flex items-center justify-center shadow-lg shadow-cyan-500/30 mb-3">
           <Trophy size={36} className="text-[#101B35]" />
@@ -80,8 +128,9 @@ export default function ResultScreen() {
         </p>
         {roomCode && (
           <p className="text-xs text-white/40 mt-1">
-            ห้อง {roomCode} {finalRank ? `· อันดับ #${finalRank}` : ""} ·{" "}
-            {leaderboardMode === "cloud" ? "บันทึกแบบ LIVE" : "บันทึกแบบ LOCAL"}
+            ห้อง {roomCode}{" "}
+            {finalRank ? `· อันดับของคุณ #${finalRank}${finalTotal ? ` จาก ${finalTotal}` : ""}` : ""} ·{" "}
+            {isRoomMode ? "บันทึกแบบ LIVE" : "บันทึกแบบ LOCAL"}
           </p>
         )}
       </div>
@@ -113,6 +162,29 @@ export default function ResultScreen() {
           );
         })}
       </div>
+
+      {isRoomMode && topPlayers.length > 0 && (
+        <div className="w-full max-w-md mt-6">
+          <p className="text-sm font-semibold text-[#F5C76B] mb-2 flex items-center gap-2">
+            <Trophy size={16} /> อันดับในห้องตอนนี้
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {topPlayers.map((p, i) => (
+              <div
+                key={p.id}
+                className={`glass-panel rounded-lg px-3 py-2 flex items-center justify-between text-sm ${
+                  p.nickname === nickname ? "ring-1 ring-[#39C6D8]" : ""
+                }`}
+              >
+                <span className="truncate">
+                  #{i + 1} {p.nickname}
+                </span>
+                <span className="font-bold text-[#F5C76B]">{p.bestScore}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {learnedThisRun.length > 0 && (
         <div className="w-full max-w-md mt-6">
@@ -169,13 +241,20 @@ export default function ResultScreen() {
         </button>
       </div>
       <div className="w-full max-w-md mt-2 flex flex-col sm:flex-row gap-2 pb-8">
-        <button
-          onClick={handleReplay}
-          disabled={restarting}
-          className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition disabled:opacity-60"
-        >
-          <RotateCcw size={16} /> {restarting ? "กำลังสุ่มเมืองใหม่..." : "เล่นอีกครั้ง"}
-        </button>
+        {(!isRoomMode || canReplayInRoom) && (
+          <button
+            onClick={handleReplay}
+            disabled={restarting}
+            className="flex-1 py-3 rounded-xl bg-gradient-to-r from-[#39C6D8] to-[#4169E1] font-semibold flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition disabled:opacity-60"
+          >
+            <RotateCcw size={16} /> {restarting ? "กำลังสุ่มเมืองใหม่..." : "เล่นอีกครั้ง"}
+          </button>
+        )}
+        {roomEnded && (
+          <div className="flex-1 py-3 rounded-xl bg-white/5 flex items-center justify-center gap-2 text-sm text-white/60">
+            <Clock size={16} /> รอผลประกาศบนจอ
+          </div>
+        )}
         <button
           onClick={() => {
             playSfx("click", muted);

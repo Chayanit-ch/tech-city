@@ -15,6 +15,15 @@ dist-ssr
 .env.*
 !.env.example
 
+# Test/build output
+test-results
+playwright-report
+blob-report
+coverage
+
+# Vercel CLI local project link/cache
+.vercel
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

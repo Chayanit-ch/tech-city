@@ -53,6 +53,14 @@ describe("nicknameKey", () => {
   it("falls back to a default for an empty key", () => {
     expect(nicknameKey("   ")).toBe("player");
   });
+
+  it("treats case/whitespace variants of the same name as a duplicate within a room", () => {
+    // This is exactly the collision check api/join.ts runs against existing players.
+    const existingKeys = new Set(["somchai"]);
+    expect(existingKeys.has(nicknameKey("Somchai"))).toBe(true);
+    expect(existingKeys.has(nicknameKey("  somchai  "))).toBe(true);
+    expect(existingKeys.has(nicknameKey("Somchai99"))).toBe(false);
+  });
 });
 
 describe("room codes", () => {

@@ -6,14 +6,15 @@ import { playSfx } from "../../utils/audio";
 export default function PauseMenu() {
   const setPaused = useGameStore((s) => s.setPaused);
   const setScreen = useGameStore((s) => s.setScreen);
-  const startNewRun = useGameStore((s) => s.startNewRun);
+  const startSoloRun = useGameStore((s) => s.startSoloRun);
+  const leaderboardMode = useGameStore((s) => s.leaderboardMode);
   const muted = useGameStore((s) => s.muted);
   const toggleMuted = useGameStore((s) => s.toggleMuted);
   const lowPerfMode = useGameStore((s) => s.lowPerfMode);
   const setLowPerfMode = useGameStore((s) => s.setLowPerfMode);
 
   return (
-    <div className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="absolute inset-0 z-40 bg-black/85 flex items-center justify-center p-4">
       <div className="glass-panel rounded-2xl p-6 w-full max-w-xs flex flex-col gap-3 animate-popIn">
         <h2 className="text-center text-xl font-bold mb-2">หยุดชั่วคราว</h2>
         <button
@@ -45,16 +46,18 @@ export default function PauseMenu() {
           {lowPerfMode ? <ZapOff size={16} /> : <Zap size={16} />}
           {lowPerfMode ? "ปิดโหมดประหยัดพลังงาน" : "เปิดโหมดประหยัดพลังงาน"}
         </button>
-        <button
-          onClick={async () => {
-            playSfx("click", muted);
-            await startNewRun();
-            setPaused(false);
-          }}
-          className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
-        >
-          <RotateCcw size={16} /> เริ่มใหม่
-        </button>
+        {leaderboardMode !== "cloud" && (
+          <button
+            onClick={() => {
+              playSfx("click", muted);
+              startSoloRun();
+              setPaused(false);
+            }}
+            className="py-3 rounded-xl bg-white/10 hover:bg-white/20 transition flex items-center justify-center gap-2 text-sm font-medium"
+          >
+            <RotateCcw size={16} /> เริ่มใหม่
+          </button>
+        )}
         <button
           onClick={() => {
             playSfx("click", muted);
